@@ -62,15 +62,23 @@ class ProjectService:
             if user_id and not ProjectService.is_project_owner(project_name, user_id):
                 return 403, "Forbidden"
 
+            if not ProjectService.is_valid_image_id(asset_hash):
+                return 404, None
+
             project = ProjectService.load_project(project_name)
             # Create a specific folder for this image hash inside the project
             image_folder = os.path.join(project.project_dir, 'images', asset_hash)
             os.makedirs(image_folder, exist_ok=True)
 
-            for key in files:
-                file = files[key]
-                if file.filename == '': continue
+            uploads = [files[key] for key in files if files[key].filename != '']
+            if uploads:
+                # One file per image: a re-upload (a turned image, a fixed file name) replaces the previous file
+                for name in os.listdir(image_folder):
+                    path = os.path.join(image_folder, name)
+                    if os.path.isfile(path):
+                        os.remove(path)
 
+            for file in uploads:
                 # Save the file into the hash folder
                 file.save(os.path.join(image_folder, sanitize_upload_filename(file.filename)))
 
@@ -80,8 +88,16 @@ class ProjectService:
             return 500, None
 
     @staticmethod
+    def is_valid_image_id(asset_hash):
+        # Image IDs are content hashes or hex GUIDs; anything else could point outside the images folder
+        return bool(asset_hash) and re.fullmatch(r'[0-9A-Za-z_-]+', asset_hash) is not None
+
+    @staticmethod
     def download_image(project_name, asset_hash):
         try:
+            if not ProjectService.is_valid_image_id(asset_hash):
+                return 404, None
+
             project = ProjectService.load_project(project_name)
             image_folder = os.path.join(project.project_dir, 'images', asset_hash)
 

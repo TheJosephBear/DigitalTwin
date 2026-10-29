@@ -168,7 +168,10 @@ def download_image_files():
 
     if status == 200:
         directory, filename = result
-        return send_from_directory(directory, filename)
+        response = send_from_directory(directory, filename)
+        # A turned image keeps its ID and URL, so the browser has to check for a newer file
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
     else:
         return try_response_error_codes(status)
 
