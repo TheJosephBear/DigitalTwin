@@ -163,7 +163,11 @@ class DigitalTwinUser(HttpUser):
                 response.failure("Save data isn't JSON")
                 return
 
-        self.client.get("/download_survey_data", params={"project_name": project_name}, name="/download_survey_data")
+        # A project without a survey answers 404, that's not an error
+        with self.client.get("/download_survey_data", params={"project_name": project_name},
+                             name="/download_survey_data", catch_response=True) as response:
+            if response.status_code in (200, 404):
+                response.success()
 
         # A project without a preview answers 404, that's not an error
         with self.client.get("/download_preview_image", params={"project_name": project_name},
