@@ -19,3 +19,6 @@ data/
 
 # Projects
 projects/
+
+# Locust results (--csv / --html)
+loadtest/results/
