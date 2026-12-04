@@ -49,6 +49,19 @@ docker-compose rm -fs flask
 docker-compose up -d --build --no-deps flask
 ```
 
+The stack is `nginx` → `flask` → `mongodb`. The VPS-wide nginx (TLS) proxies the domain to `127.0.0.1:8050`, which is
+the `nginx` service: it serves the WebGL build and the project files itself and passes everything else to Flask
+(config in `nginx/conf.d/`). The VPS-wide nginx should pass the visitor's address and scheme, and allow big uploads:
+
+```nginx
+client_max_body_size 2g;
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+After changing `nginx/conf.d/`, reload it with `docker-compose exec nginx nginx -s reload`.
+
 To follow live logs for the Flask container, run:
 
 ```bash

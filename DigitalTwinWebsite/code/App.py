@@ -10,6 +10,9 @@ from services.logger_service import LoggerService
 from tools import tools
 from repository.mongo_repository import MongoRepository
 from email.header import decode_header
+from urllib.parse import quote
+import unicodedata
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # region: Arg parser and environment setup
 IS_LOCAL = False # default to production mode, can be overridden by --local flag
@@ -35,6 +38,13 @@ load_dotenv(dotenv_path=env_file)
 # endregion
 
 app = Flask(__name__)
+
+# BEHIND_NGINX=1: the nginx container of docker-compose.yml is in front (nginx/conf.d/default.conf).
+# Then the request's client address and scheme come from its X-Forwarded-* headers (so links built with
+# url_for(_external=True) are https), and project files are sent by nginx after Flask has checked the request.
+BEHIND_NGINX = os.getenv("BEHIND_NGINX") == "1"
+if BEHIND_NGINX:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 # CORS configuration - production allows only the deployment origin;
 # local dev (FLASK_ENV=local in .env.local) also allows localhost clients (web test client, Unity Build and Run) on any port
 CORS_ORIGINS = ["https://dtwin.rqa.cz"]
@@ -104,6 +114,36 @@ def serve_streaming_assets(filename):
 @app.route('/TemplateData/<path:filename>')
 def serve_template_data(filename):
     return send_from_directory("static/Unity/EditorBuild/TemplateData", filename)
+
+def send_project_file(directory, filename, as_attachment=False):
+    """
+    Sends a file from the projects folder. Behind nginx only the headers come from here: X-Accel-Redirect tells
+    nginx which file to send (location /_protected/projects/), so a long download doesn't hold a gunicorn thread.
+    """
+    if not BEHIND_NGINX:
+        return send_from_directory(directory, filename, as_attachment=as_attachment)
+
+    path = os.path.realpath(os.path.join(directory, filename))
+    root = os.path.realpath(ProjectService.projects_root)
+    if os.path.commonpath([path, root]) != root or not os.path.isfile(path):
+        abort(404)
+
+    relative = os.path.relpath(path, root).replace(os.sep, "/")
+    response = make_response("")
+    # Headers are Latin-1, so the path is percent-encoded; nginx decodes it
+    response.headers["X-Accel-Redirect"] = "/_protected/projects/" + quote(relative)
+    # nginx takes the type from the file name
+    response.headers.pop("Content-Type", None)
+    if as_attachment:
+        # Like send_from_directory: an ASCII fallback plus the UTF-8 name (Czech file names)
+        try:
+            filename.encode("ascii")
+            response.headers.set("Content-Disposition", "attachment", filename=filename)
+        except UnicodeEncodeError:
+            ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode("ascii")
+            response.headers.set("Content-Disposition", "attachment", filename=ascii_name,
+                                 **{"filename*": "UTF-8''" + quote(filename, safe="!#$&+^`|")})
+    return response
 
 def get_current_user_id():
     user_id = session.get('logged_in_id')
@@ -190,7 +230,7 @@ def download_image_files():
 
     if status == 200:
         directory, filename = result
-        response = send_from_directory(directory, filename)
+        response = send_project_file(directory, filename)
         # A turned image keeps its ID and URL, so the browser has to check for a newer file
         response.headers['Cache-Control'] = 'no-cache'
         return response
@@ -232,7 +272,7 @@ def download_preview_image():
 
     if status == 200:
         directory, filename = result
-        return send_from_directory(directory, filename)
+        return send_project_file(directory, filename)
     else:
         return try_response_error_codes(status)
 
@@ -332,13 +372,9 @@ def downloadModels():
     )
 
     if service_response == 200:
-        return send_from_directory(
-            directory=service_data[0],
-            path=service_data[1],
-            as_attachment=True
-        )
+        return send_project_file(service_data[0], service_data[1], as_attachment=True)
     else:
-        try_response_error_codes(service_response)
+        return try_response_error_codes(service_response)
 
 
 @app.route('/list_model_files', methods=['GET'])

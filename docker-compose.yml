@@ -12,6 +12,8 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - FLASK_ENV=${FLASK_ENV}
       - LOG_LEVEL=${LOG_LEVEL}
+      # The nginx service is in front: trust its X-Forwarded-* headers, let it send the project files
+      - BEHIND_NGINX=1
     volumes:
       - ./DigitalTwinWebsite/code/projects:/app/code/projects
       - ./DigitalTwinWebsite/code/static:/app/code/static
@@ -20,8 +22,30 @@ services:
         condition: service_healthy
     networks:
       - app-network
+    # Not published: only nginx reaches it (flask:5000)
+    expose:
+      - "5000"
+    restart: unless-stopped
+
+  # Sits behind the VPS-wide nginx, which proxies dtwin.rqa.cz to 127.0.0.1:8050 as before.
+  # Serves the WebGL build and the project files itself and passes the rest to Flask (nginx/conf.d/default.conf).
+  nginx:
+    image: nginx:1.28-alpine
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./DigitalTwinWebsite/code/static:/srv/static:ro
+      - ./DigitalTwinWebsite/code/projects:/srv/projects:ro
+    depends_on:
+      - flask
+    networks:
+      - app-network
     ports:
-      - "127.0.0.1:8050:5000"
+      - "127.0.0.1:8050:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   mongodb:
