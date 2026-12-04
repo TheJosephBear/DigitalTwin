@@ -1,5 +1,7 @@
-from pymongo import MongoClient
+import threading
 import urllib.parse
+
+from pymongo import MongoClient
 from repository.repositoryClass import Repository
 
 class MongoRepository(Repository):
@@ -15,13 +17,18 @@ class MongoRepository(Repository):
         self.database_name = database_name
         self.client = None
         self.db = None
+        # gunicorn runs threaded workers: only the first request of a process may create the client
+        self._connect_lock = threading.Lock()
 
     def connect_to_database(self):
         """Establishes a connection to the MongoDB database."""
-        if not self.client:
-            self.client = MongoClient(self.uri, connect=True)
-            self.db = self.client[self.database_name]
-            print(f"Connected to database: {self.database_name}")
+        if self.db is not None:
+            return
+        with self._connect_lock:
+            if self.db is None:
+                self.client = MongoClient(self.uri, connect=True)
+                self.db = self.client[self.database_name]
+                print(f"Connected to database: {self.database_name}")
 
     def create_record(self, collection_name: str, data: dict):
         """Inserts a single document into the specified collection."""
