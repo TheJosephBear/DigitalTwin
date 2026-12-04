@@ -363,5 +363,44 @@ class UserIsolationTestCase(unittest.TestCase):
         self.client1.delete('/deleteProject', data={'project_name': p1_dup['projectName']})
         print("Test 06 passed: Survey status and respondent count correctly maintained and returned.")
 
+    def test_07_existing_project_name_cannot_be_taken_over(self):
+        print("\n--- Running Test 07: Creating or renaming onto an existing project name ---")
+        # User 1 creates P1 and saves into it
+        self.assertEqual(self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1'}).status_code, 201)
+        saved = {"projectName": self.project_p1, "projectId": "id_p1", "serializableModelAssets": [{"fileHash": "abc"}]}
+        self.assertEqual(self.client1.post('/upload_editor_data', data={'project_name': self.project_p1, 'myData': json.dumps(saved)}).status_code, 201)
+        save_before = ProjectService.get_project_editor_data(self.project_p1)
+
+        # User 2 creates a project with the same name -> 409, owner and save data untouched
+        res = self.client2.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_hacker'})
+        self.assertEqual(res.status_code, 409, f"Expected 409 when User 2 creates over P1, got {res.status_code}")
+        self.assertEqual(ProjectService.get_project_owner(self.project_p1), self.user1_id, "P1 must still belong to User 1")
+        self.assertEqual(ProjectService.get_project_editor_data(self.project_p1), save_before, "P1's save data must be untouched")
+        p2_names = [p['projectName'] for p in json.loads(self.client2.get('/getAllProjects').data.decode('utf-8'))['projects']]
+        self.assertNotIn(self.project_p1, p2_names, "User 2 must not see P1")
+
+        # The owner creating it again doesn't wipe it either
+        self.assertEqual(self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1b'}).status_code, 409)
+        self.assertEqual(ProjectService.get_project_editor_data(self.project_p1), save_before)
+
+        # User 2 renames their own project onto P1's name -> 409
+        self.assertEqual(self.client2.post('/createProject', data={'project_name': self.project_p2, 'project_id': 'id_p2'}).status_code, 201)
+        res = self.client2.post('/editProjectName', data={'oldProjectName': self.project_p2, 'newProjectName': self.project_p1})
+        self.assertEqual(res.status_code, 409, f"Expected 409 when renaming P2 onto P1, got {res.status_code}")
+        self.assertEqual(ProjectService.get_project_owner(self.project_p1), self.user1_id)
+        self.assertEqual(ProjectService.get_project_owner(self.project_p2), self.user2_id)
+        print("Test 07 passed: Existing project names can't be created or renamed over.")
+
+    def test_08_empty_project_folder_can_still_be_created(self):
+        print("\n--- Running Test 08: A folder left by a GET request doesn't block the name ---")
+        # /list_model_files creates the project folder with an empty saveData.txt, even for anonymous requests
+        self.unauth_client.get(f'/list_model_files?project_name={self.project_p1}&asset_hash=abc')
+        self.assertTrue(os.path.isdir(os.path.join(ProjectService.projects_root, self.project_p1)))
+
+        res = self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1'})
+        self.assertEqual(res.status_code, 201, f"Expected 201 for an empty leftover folder, got {res.status_code}")
+        self.assertEqual(ProjectService.get_project_owner(self.project_p1), self.user1_id)
+        print("Test 08 passed: Empty leftover folder doesn't count as an existing project.")
+
 if __name__ == '__main__':
     unittest.main()

@@ -50,6 +50,27 @@ class ProjectService:
         return ""
 
     @staticmethod
+    def project_exists(project_name, repo=None):
+        """
+        True when the name is taken: a project record in Mongo, or a project folder with save data.
+        A folder with an empty saveData.txt doesn't count, some GET endpoints (list_model_files) create those.
+        """
+        r = repo or ProjectService.repo
+        if r:
+            try:
+                if r.read_record(ProjectService.PROJECT_COLLECTION, {"projectName": project_name}) or \
+                        r.read_record(ProjectService.PROJECT_COLLECTION, {"name": project_name}):
+                    return True
+            except Exception as err:
+                LoggerService.error(f"Error checking if project exists in Mongo: {err}")
+
+        save_path = os.path.join(ProjectService.projects_root, project_name, "saveData.txt")
+        try:
+            return os.path.exists(save_path) and os.path.getsize(save_path) > 0
+        except OSError:
+            return False
+
+    @staticmethod
     def is_project_owner(project_name, user_id, repo=None):
         if not user_id:
             return False
@@ -744,6 +765,11 @@ class ProjectService:
     @staticmethod
     def create_project_with_data(name, project_id, description="", image_id="", owner=""):
         try:
+            # Creating over an existing project would make the caller its owner and wipe its save data
+            if ProjectService.project_exists(name):
+                LoggerService.warning(f"Create project refused, the name is taken: {name}")
+                return 409, "A project with this name already exists"
+
             project = Project(name, create=True)
             file_path = project.get_save_data_path()
 
@@ -834,6 +860,10 @@ class ProjectService:
 
             if not os.path.exists(old_path):
                 return 404, None
+
+            # Renaming onto another project would merge into its folder and leave two records with its name
+            if new_name != old_name and ProjectService.project_exists(new_name):
+                return 409, "A project with this name already exists"
 
             os.rename(old_path, new_path)
 
