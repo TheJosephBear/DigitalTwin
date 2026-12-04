@@ -22,6 +22,23 @@ class ProjectService:
         cls.repo = repository
 
     @staticmethod
+    def is_valid_project_name(name):
+        """A project name is the name of one folder inside projects_root, so it can't point anywhere else."""
+        return is_safe_path_component(name, max_bytes=200)
+
+    @staticmethod
+    def is_valid_asset_id(asset_id):
+        """Model hashes, image IDs and 'PREVIEW' become folder names: letters, digits, '-' and '_' only."""
+        return isinstance(asset_id, str) and re.fullmatch(r'[0-9A-Za-z_-]{1,128}', asset_id) is not None
+
+    @staticmethod
+    def project_path(name):
+        """The project's folder. Raises InvalidNameError for a name that isn't a plain folder name."""
+        if not ProjectService.is_valid_project_name(name):
+            raise InvalidNameError(f"Invalid project name: {name!r}")
+        return os.path.join(ProjectService.projects_root, name)
+
+    @staticmethod
     def get_project_owner(project_name, repo=None):
         r = repo or ProjectService.repo
         if r:
@@ -36,7 +53,7 @@ class ProjectService:
 
         # Fallback to saveData.txt
         try:
-            project_path = os.path.join(ProjectService.projects_root, project_name)
+            project_path = ProjectService.project_path(project_name)
             save_path = os.path.join(project_path, "saveData.txt")
             if os.path.exists(save_path):
                 with open(save_path, "r", encoding='utf-8') as f:
@@ -64,7 +81,7 @@ class ProjectService:
             except Exception as err:
                 LoggerService.error(f"Error checking if project exists in Mongo: {err}")
 
-        save_path = os.path.join(ProjectService.projects_root, project_name, "saveData.txt")
+        save_path = os.path.join(ProjectService.project_path(project_name), "saveData.txt")
         try:
             return os.path.exists(save_path) and os.path.getsize(save_path) > 0
         except OSError:
@@ -91,7 +108,7 @@ class ProjectService:
             image_folder = os.path.join(project.project_dir, 'images', asset_hash)
             os.makedirs(image_folder, exist_ok=True)
 
-            uploads = [files[key] for key in files if files[key].filename != '']
+            uploads = [files[key] for key in files if sanitize_upload_filename(files[key].filename)]
             if uploads:
                 # One file per image: a re-upload (a turned image, a fixed file name) replaces the previous file
                 for name in os.listdir(image_folder):
@@ -111,7 +128,7 @@ class ProjectService:
     @staticmethod
     def is_valid_image_id(asset_hash):
         # Image IDs are content hashes or hex GUIDs; anything else could point outside the images folder
-        return bool(asset_hash) and re.fullmatch(r'[0-9A-Za-z_-]+', asset_hash) is not None
+        return ProjectService.is_valid_asset_id(asset_hash)
 
     @staticmethod
     def download_image(project_name, asset_hash):
@@ -222,7 +239,8 @@ class ProjectService:
         Uploads all files for a specific asset into the project.
         Creates a folder named after asset_hash inside the project's models directory.
         """
-        if not asset_hash:
+        # The hash becomes a folder name, anything but letters, digits, '-' and '_' could point outside the project
+        if not ProjectService.is_valid_asset_id(asset_hash):
             return 400, None
 
         if not files:
@@ -290,6 +308,9 @@ class ProjectService:
                         LoggerService.warning(f"Skipping file with empty sanitized name under key '{key}' (raw: {file.filename!r})")
                         continue
                     file_path = os.path.join(asset_dir, safe_name)
+                    if not is_path_inside(file_path, asset_dir):
+                        LoggerService.warning(f"Skipping file outside the asset folder under key '{key}' (raw: {file.filename!r})")
+                        continue
                     # Use save() with a try/except around the write itself so a
                     # single failing write (e.g. disk-full, locked file) doesn't
                     # silently delete the rest of the upload's success state.
@@ -748,6 +769,9 @@ class ProjectService:
     @staticmethod
     def download_models(project_name, asset_hash, file_name):
         try:
+            if not ProjectService.is_valid_asset_id(asset_hash) or not is_safe_path_component(file_name):
+                return 404, None
+
             project = ProjectService.load_project(project_name)
 
             asset_dir = os.path.join(project.models_dir, asset_hash)
@@ -831,7 +855,7 @@ class ProjectService:
             if user_id and not ProjectService.is_project_owner(name, user_id):
                 return 403, "Forbidden"
 
-            project_path = os.path.join(ProjectService.projects_root, name)
+            project_path = ProjectService.project_path(name)
             if os.path.exists(project_path):
                 shutil.rmtree(project_path)
 
@@ -855,8 +879,8 @@ class ProjectService:
             if user_id and not ProjectService.is_project_owner(old_name, user_id):
                 return 403, "Forbidden"
 
-            old_path = os.path.join(ProjectService.projects_root, old_name)
-            new_path = os.path.join(ProjectService.projects_root, new_name)
+            old_path = ProjectService.project_path(old_name)
+            new_path = ProjectService.project_path(new_name)
 
             if not os.path.exists(old_path):
                 return 404, None
@@ -910,8 +934,8 @@ class ProjectService:
             sanitized_old = sanitize_folder_name(old_name)
             sanitized_new = sanitize_folder_name(new_name)
 
-            old_path = os.path.join(ProjectService.projects_root, sanitized_old)
-            new_path = os.path.join(ProjectService.projects_root, sanitized_new)
+            old_path = ProjectService.project_path(sanitized_old)
+            new_path = ProjectService.project_path(sanitized_new)
 
             if not os.path.exists(old_path):
                 print(f"Error: Path does not exist {old_path}")
@@ -995,7 +1019,7 @@ class ProjectService:
             return 403, "Forbidden"
 
         root = ProjectService.projects_root
-        old_path = os.path.join(root, old_name)
+        old_path = ProjectService.project_path(old_name)
 
         if not os.path.exists(old_path):
             return 404, None
@@ -1126,7 +1150,7 @@ class ProjectService:
 
     @staticmethod
     def load_project(name):
-        project_path = os.path.join(ProjectService.projects_root, name)
+        project_path = ProjectService.project_path(name)
         if not os.path.exists(project_path):
             raise FileNotFoundError
         return Project(name, create=False)
@@ -1142,7 +1166,7 @@ class ProjectService:
 class Project:
     def __init__(self, name, create=True):
         self.name = name
-        self.project_dir = os.path.join(ProjectService.projects_root, name)
+        self.project_dir = ProjectService.project_path(name)
         self.models_dir = os.path.join(self.project_dir, 'models')
         self.images_dir = os.path.join(self.project_dir, 'images')
         if create:
@@ -1186,8 +1210,37 @@ class Project:
         return os.path.join(self.project_dir, 'survey.json')
 
 
+class InvalidNameError(ValueError):
+    """A project name, asset ID or file name that isn't a plain folder or file name."""
+
+
+def is_safe_path_component(name, max_bytes=255):
+    """
+    True for a plain folder or file name: not empty, not '.' or '..', no path separators or control characters,
+    and short enough for the file system. Letters with diacritics, spaces and brackets are fine.
+    """
+    if not isinstance(name, str) or not name.strip() or name.strip() in ('.', '..'):
+        return False
+    if '/' in name or '\\' in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        return False
+    return len(name.encode('utf-8')) <= max_bytes
+
+
+def is_path_inside(path, folder):
+    """True when path is inside folder (links resolved), the last check before writing a file."""
+    try:
+        path = os.path.realpath(path)
+        folder = os.path.realpath(folder)
+        return path != folder and os.path.commonpath([path, folder]) == folder
+    except ValueError:  # different drives on Windows
+        return False
+
+
 def sanitize_upload_filename(raw_filename):
-    """Decodes RFC 2047 MIME encoding used by Unity for non-ASCII filenames."""
+    """
+    Decodes RFC 2047 MIME encoding used by Unity for non-ASCII filenames, and keeps only the file name: a client
+    can send any path ('../../App.py', 'C:\\x\\y.obj'). Returns "" when no usable file name is left.
+    """
     if not raw_filename:
         return ""
     try:
@@ -1198,6 +1251,9 @@ def sanitize_upload_filename(raw_filename):
                 filename_parts.append(text.decode(encoding or 'utf-8', errors='ignore'))
             else:
                 filename_parts.append(text)
-        return "".join(filename_parts)
+        name = "".join(filename_parts)
     except Exception:
-        return raw_filename  # Fallback to original if decoding fails
+        name = raw_filename  # Fallback to original if decoding fails
+
+    name = name.replace('\\', '/').rsplit('/', 1)[-1].strip()
+    return name if is_safe_path_component(name) else ""

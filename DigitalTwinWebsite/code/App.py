@@ -4,7 +4,7 @@ import argparse
 from dotenv import load_dotenv
 import tomli
 from flask_cors import CORS
-from services.project_service import ProjectService
+from services.project_service import ProjectService, is_safe_path_component
 from services.account_service import AccountService
 from services.logger_service import LoggerService
 from tools import tools
@@ -54,6 +54,28 @@ LoggerService.log_startup_info()
 
 app.before_request(LoggerService.create_request_logger())
 app.after_request(LoggerService.create_response_logger())
+
+# Request values that become folder or file names on disk, and what a valid one is. A crafted value ("../..", "a/b")
+# could otherwise point outside the projects folder. Checked for every route here; the services check again.
+PATH_PARAMS = {
+    "project_name": ProjectService.is_valid_project_name,
+    "oldProjectName": ProjectService.is_valid_project_name,
+    "newProjectName": ProjectService.is_valid_project_name,
+    "projectName": ProjectService.is_valid_project_name,
+    "asset_hash": ProjectService.is_valid_asset_id,
+    "file_name": is_safe_path_component,
+}
+
+
+@app.before_request
+def reject_unsafe_path_params():
+    for key, is_valid in PATH_PARAMS.items():
+        for source in (request.args, request.form):
+            for value in source.getlist(key):
+                # Missing or empty values are left to the routes (/download_image_files sends an unused, sometimes empty file_name)
+                if value and not is_valid(value):
+                    LoggerService.warning(f"Rejected {request.method} {request.path}: invalid {key} {value!r}")
+                    return make_response(jsonify({'message': f'Invalid {key}', 'code': 'BAD_REQUEST'}), 400)
 
 repo = MongoRepository(uri=os.getenv("MONGO_URI"), database_name=config["database"]["database_name"])
 account_service = AccountService(repo)
@@ -327,8 +349,12 @@ def list_model_files():
     if not project_name or not asset_hash:
         return make_response({"message": "Missing parameters"}, 400)
 
+    if not ProjectService.is_valid_asset_id(asset_hash):
+        return make_response({"message": "Asset not found"}, 404)
+
     try:
-        project = ProjectService.create_new_project(project_name)
+        # Listing doesn't create anything: this is a GET anyone can send
+        project = ProjectService.load_project(project_name)
         asset_dir = os.path.join(project.models_dir, asset_hash)
 
         if not os.path.exists(asset_dir):
@@ -341,6 +367,8 @@ def list_model_files():
 
         return jsonify({ "items": files }), 200
 
+    except FileNotFoundError:
+        return make_response({"message": "Project not found"}, 404)
     except Exception as e:
         print(e)
         return make_response({"message": "Server error"}, 500)
@@ -530,7 +558,9 @@ def register():
 
 
 def try_response_error_codes(service_response):
-    if service_response == 401:
+    if service_response == 400:
+        return abort(400, description="Bad request")
+    elif service_response == 401:
         return abort(401, description="Unauthorized - Invalid credentials")
     elif service_response == 403:
         return abort(403, description="Forbidden - You do not have permission for this project")

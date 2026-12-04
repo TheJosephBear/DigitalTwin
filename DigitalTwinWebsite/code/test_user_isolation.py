@@ -393,14 +393,78 @@ class UserIsolationTestCase(unittest.TestCase):
 
     def test_08_empty_project_folder_can_still_be_created(self):
         print("\n--- Running Test 08: A folder left by a GET request doesn't block the name ---")
-        # /list_model_files creates the project folder with an empty saveData.txt, even for anonymous requests
+        # GET /list_model_files used to create the project folder with an empty saveData.txt; such folders are still on the server
         self.unauth_client.get(f'/list_model_files?project_name={self.project_p1}&asset_hash=abc')
+        self.assertFalse(os.path.isdir(os.path.join(ProjectService.projects_root, self.project_p1)), "Listing must not create a project folder")
+        ProjectService.create_new_project(self.project_p1)
         self.assertTrue(os.path.isdir(os.path.join(ProjectService.projects_root, self.project_p1)))
 
         res = self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1'})
         self.assertEqual(res.status_code, 201, f"Expected 201 for an empty leftover folder, got {res.status_code}")
         self.assertEqual(ProjectService.get_project_owner(self.project_p1), self.user1_id)
         print("Test 08 passed: Empty leftover folder doesn't count as an existing project.")
+
+    def test_09_paths_cannot_leave_the_projects_folder(self):
+        print("\n--- Running Test 09: Names, hashes and file names can't point outside the projects folder ---")
+        from io import BytesIO
+        root = ProjectService.projects_root
+        outside = os.path.dirname(root)  # DigitalTwinWebsite/code
+        self.assertEqual(self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1'}).status_code, 201)
+
+        def upload(asset_hash, file_name, project=None):
+            return self.client1.post('/upload_model_files', data={
+                'project_name': project or self.project_p1,
+                'asset_hash': asset_hash,
+                'file': (BytesIO(b'pwned'), file_name),
+            }, content_type='multipart/form-data')
+
+        # Project names with path parts are refused everywhere
+        for bad in ['..', '../evil_project', 'a/b', 'a\\b', '.']:
+            res = self.client1.post('/createProject', data={'project_name': bad, 'project_id': 'x'})
+            self.assertEqual(res.status_code, 400, f"createProject {bad!r}: expected 400, got {res.status_code}")
+            res = self.client1.delete('/deleteProject', data={'project_name': bad})
+            self.assertEqual(res.status_code, 400, f"deleteProject {bad!r}: expected 400, got {res.status_code}")
+            res = self.unauth_client.get('/download', query_string={'project_name': bad})
+            self.assertEqual(res.status_code, 400, f"download {bad!r}: expected 400, got {res.status_code}")
+        res = self.client1.post('/editProjectName', data={'oldProjectName': self.project_p1, 'newProjectName': '../renamed_out'})
+        self.assertEqual(res.status_code, 400)
+        res = self.client1.post('/editProject', data={'oldProjectName': self.project_p1, 'projectName': '..'})
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(os.path.exists(os.path.join(outside, 'evil_project')))
+        self.assertFalse(os.path.exists(os.path.join(outside, 'renamed_out')))
+
+        # A model hash with path parts is refused
+        for bad in ['../../..', '../x', 'a/b', '..']:
+            self.assertEqual(upload(bad, 'model.obj').status_code, 400, f"asset_hash {bad!r} must be refused")
+        self.assertFalse(os.path.exists(os.path.join(root, 'model.obj')))
+        self.assertFalse(os.path.exists(os.path.join(outside, 'model.obj')))
+
+        # Uploaded file names keep only the name, so a path in it can't leave the asset folder
+        asset_dir = os.path.join(root, self.project_p1, 'models', 'e2eabc123')
+        for raw, saved in [('../../../evil.obj', 'evil.obj'), ('..\\..\\evil2.obj', 'evil2.obj'), ('C:\\Users\\x\\model.obj', 'model.obj')]:
+            self.assertEqual(upload('e2eabc123', raw).status_code, 201, f"file name {raw!r}")
+            self.assertTrue(os.path.isfile(os.path.join(asset_dir, saved)), f"{raw!r} should be saved as {saved!r}")
+        for name in ['evil.obj', 'evil2.obj']:
+            self.assertFalse(os.path.exists(os.path.join(root, name)))
+            self.assertFalse(os.path.exists(os.path.join(root, self.project_p1, name)))
+            self.assertFalse(os.path.exists(os.path.join(outside, name)))
+        # A name that is only a path is not saved at all
+        self.assertEqual(upload('e2eabc124', '../..').status_code, 400)
+
+        # Names with diacritics, spaces and brackets still work, and the file comes back
+        self.assertEqual(upload('e2eabc123', 'Capybara09180č (1).obj').status_code, 201)
+        listed = json.loads(self.unauth_client.get('/list_model_files', query_string={'project_name': self.project_p1, 'asset_hash': 'e2eabc123'}).data)
+        self.assertIn('Capybara09180č (1).obj', listed['items'])
+        res = self.unauth_client.get('/downloadModels', query_string={'project_name': self.project_p1, 'asset_hash': 'e2eabc123', 'file_name': 'Capybara09180č (1).obj'})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data, b'pwned')
+
+        # Downloads can't name a file outside the asset folder either
+        res = self.unauth_client.get('/downloadModels', query_string={'project_name': self.project_p1, 'asset_hash': 'e2eabc123', 'file_name': '../../saveData.txt'})
+        self.assertEqual(res.status_code, 400)
+        res = self.unauth_client.get('/list_model_files', query_string={'project_name': self.project_p1, 'asset_hash': '../..'})
+        self.assertEqual(res.status_code, 400)
+        print("Test 09 passed: Paths stay inside the projects folder.")
 
 if __name__ == '__main__':
     unittest.main()
