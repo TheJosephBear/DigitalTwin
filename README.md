@@ -49,16 +49,19 @@ docker-compose rm -fs flask
 docker-compose up -d --build --no-deps flask
 ```
 
-The stack is `nginx` → `flask` → `mongodb`. The VPS-wide nginx (TLS) proxies the domain to `127.0.0.1:8050`, which is
-the `nginx` service: it serves the WebGL build and the project files itself and passes everything else to Flask
-(config in `nginx/conf.d/`). The VPS-wide nginx should pass the visitor's address and scheme, and allow big uploads:
+The stack is `nginx` → `flask` → `mongodb`. The VPS-wide web server (Apache 2.4, TLS) proxies the domain to
+`127.0.0.1:8050`, which is the `nginx` service: it serves the WebGL build and the project files itself and passes
+everything else to Flask (config in `nginx/conf.d/`).
 
-```nginx
-client_max_body_size 2g;
-proxy_set_header Host $host;
-proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-proxy_set_header X-Forwarded-Proto $scheme;
-```
+What the Apache vhost needs (tested from outside on 2026-12-04):
+
+| Setting | Why | Live |
+| --- | --- | --- |
+| `ProxyPreserveHost On` | links Flask generates use the domain | set |
+| X-Forwarded-For (mod_proxy adds it unless `ProxyAddHeaders Off`) | client address in the logs | default |
+| `RequestHeader set X-Forwarded-Proto "https"` | iframe links are `https://` | can't be seen from outside until this stack is deployed: check `/generate_iframe` |
+| no `LimitRequestBody` below the biggest model | uploads | no limit seen up to 4 GB |
+| `ProxyTimeout` / `Timeout` of a few minutes | slow requests | over 66 s seen |
 
 After changing `nginx/conf.d/`, reload it with `docker-compose exec nginx nginx -s reload`.
 
