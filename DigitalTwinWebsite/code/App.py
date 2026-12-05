@@ -278,15 +278,16 @@ def download_preview_image():
 
 @app.route("/download")
 def download():
-    project_name = request.args.get('project_name').strip()
+    project_name = (request.args.get('project_name') or '').strip()
+    if not project_name:
+        return try_response_error_codes(400)
 
     service_response, service_data = ProjectService.download_data(project_name)
 
     if service_response == 200:
-        data = service_data
-        return make_response(data, 200)
+        return make_response(service_data, 200)
     else:
-        try_response_error_codes(service_response)
+        return try_response_error_codes(service_response)
 
 @app.route("/download_survey_data")
 def download_survey_data():

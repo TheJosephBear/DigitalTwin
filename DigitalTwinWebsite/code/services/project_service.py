@@ -148,6 +148,8 @@ class ProjectService:
                 return 404, None
 
             return 200, (image_folder, files[0])
+        except FileNotFoundError:  # no such project
+            return 404, None
         except Exception as e:
             print(f"Download Image Error: {e}")
             return 500, None
@@ -192,6 +194,8 @@ class ProjectService:
 
             # Returns the folder and the singular preview filename
             return 200, (preview_folder, files[0])
+        except FileNotFoundError:  # no such project
+            return 404, None
         except Exception as e:
             print(f"Download Preview Error: {e}")
             return 500, None
@@ -753,17 +757,15 @@ class ProjectService:
         try:
             project = ProjectService.load_project(name)
             file_path = project.get_save_data_path()
-            print("Filepath is:")
-            print(file_path)
             if os.path.exists(file_path):
-                print("path does exist")
                 with open(file_path, 'r', encoding='utf-8') as file:
-                    content = file.read()
-                    print("content of file is: "+content)
-                    return 200, content
+                    return 200, file.read()
             else:
                 return 404, None
+        except FileNotFoundError:  # no such project
+            return 404, None
         except Exception as e:
+            LoggerService.error(f"Download data of {name!r} failed: {e}")
             return 500, None
 
     @staticmethod
@@ -782,6 +784,8 @@ class ProjectService:
             else:
                 return 404, None
 
+        except FileNotFoundError:  # no such project
+            return 404, None
         except Exception as e:
             return 500, None
 
