@@ -59,7 +59,7 @@ What the Apache vhost needs (tested from outside on 2026-12-04):
 | --- | --- | --- |
 | `ProxyPreserveHost On` | links Flask generates use the domain | set |
 | X-Forwarded-For (mod_proxy adds it unless `ProxyAddHeaders Off`) | client address in the logs | default |
-| `RequestHeader set X-Forwarded-Proto "https"` | iframe links are `https://` | can't be seen from outside until this stack is deployed: check `/generate_iframe` |
+| X-Forwarded-Proto | not needed: our nginx assumes `https` when it's missing, since Apache redirects http to https | not sent |
 | no `LimitRequestBody` below the biggest model | uploads | no limit seen up to 4 GB |
 | `ProxyTimeout` / `Timeout` of a few minutes | slow requests | over 66 s seen |
 
