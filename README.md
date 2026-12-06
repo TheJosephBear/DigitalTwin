@@ -98,3 +98,17 @@ docker-compose logs -f flask
    # or with a custom owner:
    ./fill_mongo_projects_docker.sh --owner <user_id>
    ```
+
+5. **Back up and restore**. The data is in two places: MongoDB (users, project records, surveys) and the files in
+   `DigitalTwinWebsite/code/projects` (models, images, saves). The backup script writes both into
+   `backups/<date_time>/` (`mongo.archive.gz` from `mongodump`, `projects.tar.gz`). The stack must be running.
+   ```bash
+   ./backup_mongo_docker.sh                  # add --no-projects for the database only
+   ./restore_mongo_docker.sh backups/2026-12-06_191403              # database only
+   ./restore_mongo_docker.sh backups/2026-12-06_191403 --projects   # and the project files
+   ```
+   The restore checks the archive first, then asks before it replaces each collection in the backup
+   (`mongorestore --drop`); `--yes` skips the question. Project files with the same name are overwritten, other files
+   are kept. On Windows use the `.ps1` or `.bat` versions (`-EnvFile`, `-NoProjects`, `-Projects`, `-Yes`); for the
+   local Docker stack pass `--env-file .env.local-docker` / `-EnvFile .env.local-docker`. `backups/` is git-ignored:
+   copy backups off the server as well.

@@ -16,6 +16,7 @@ instance/
 
 # MongoDB
 data/
+backups/
 
 # Projects
 projects/
