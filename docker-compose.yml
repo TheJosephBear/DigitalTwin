@@ -17,6 +17,9 @@ services:
     volumes:
       - ./DigitalTwinWebsite/code/projects:/app/code/projects
       - ./DigitalTwinWebsite/code/static:/app/code/static
+      # The WebGL build. EDITOR_BUILD_DIR points it at the Unity project's build folder on a dev PC, where
+      # static/Unity/EditorBuild is a junction that containers can't follow; the default mounts the folder over itself.
+      - ${EDITOR_BUILD_DIR:-./DigitalTwinWebsite/code/static/Unity/EditorBuild}:/app/code/static/Unity/EditorBuild:ro
     depends_on:
       mongodb:
         condition: service_healthy
@@ -35,6 +38,7 @@ services:
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./DigitalTwinWebsite/code/static:/srv/static:ro
+      - ${EDITOR_BUILD_DIR:-./DigitalTwinWebsite/code/static/Unity/EditorBuild}:/srv/static/Unity/EditorBuild:ro
       - ./DigitalTwinWebsite/code/projects:/srv/projects:ro
     depends_on:
       - flask
@@ -54,7 +58,8 @@ services:
     # (setFeatureCompatibilityVersion, backup first), not by a `docker-compose pull`.
     image: mongo:8.0
     volumes:
-      - ./data/mongodb:/data/db
+      # MONGO_DATA_DIR lets a local env file (.env.local-docker) keep its own database; the server uses the default
+      - ${MONGO_DATA_DIR:-./data/mongodb}:/data/db
       - ./mongo-init:/docker-entrypoint-initdb.d
     environment:
       - MONGO_INITDB_ROOT_USERNAME=${MONGO_USERNAME}

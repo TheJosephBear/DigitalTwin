@@ -11,6 +11,19 @@ python App.py --local
 
 The application expects `.env.local` file like in `env.example`.
 
+### Running the Docker stack locally
+To run the same nginx → flask → mongodb stack as the server, at http://127.0.0.1:8050:
+```bash
+docker compose --env-file .env.local-docker up -d --build
+```
+`.env.local-docker` holds the `.env.local` values with these changes:
+- `MONGO_URI` points at the `mongodb` service with the root login (`mongodb://<user>:<password>@mongodb:27017/`).
+- `MONGO_DATA_DIR=./data/mongodb-local` gives this stack its own database folder. MongoDB creates the users from the
+  env file only when that folder is empty.
+- `EDITOR_BUILD_DIR` is the Unity project's WebGL build folder, e.g. `F:/Programming/DigitalTwin-UnityProjectEditor/EditorBuild`.
+  If `static/Unity/EditorBuild` is a junction or symlink to that folder, containers can't follow it (they only see the
+  mounted folders), so compose mounts the build folder itself over that path.
+
 ## Links to associated projects
 [Digital twin - client](https://github.com/TheJosephBear/DigitalTwin-Client) <br>-
 [Digital twin - editor](https://github.com/TheJosephBear/DigitalTwin-UnityProjectEditor) <br>
