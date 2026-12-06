@@ -564,8 +564,15 @@ def login():
     LoggerService.info(f"Login attempt for user: {name}")
 
     if g:
-        # User already has a session, we can skip password check if we want, or validate the token
-        return make_response(jsonify({'message': 'Already logged in', 'code': 'SUCCESS', 'user_id': str(g)}), 200)
+        # The cookie is signed, but the user it names may be gone (users recreated or restored under new IDs)
+        session_status = account_service.check_session_user(g)
+        if session_status == 200:
+            return make_response(jsonify({'message': 'Already logged in', 'code': 'SUCCESS', 'user_id': str(g)}), 200)
+        if session_status == 500:
+            return try_response_error_codes(500)
+        LoggerService.warning(f"Session names unknown user {g!r}, logging it out")
+        session.pop('logged_in_id', None)
+        g = None
 
     service_response, service_data = account_service.try_login(g, name, password)
     LoggerService.info(f"Login response code: {service_response}")

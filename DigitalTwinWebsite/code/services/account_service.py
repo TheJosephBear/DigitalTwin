@@ -1,4 +1,6 @@
 import bcrypt
+from bson import ObjectId
+from bson.errors import InvalidId
 from repository.mongo_repository import MongoRepository
 from services.logger_service import LoggerService
 
@@ -56,13 +58,26 @@ class AccountService:
         user = self._repository.read_record(self._collection_name, {"username": name})
         return user is not None
 
+    def check_session_user(self, user_id):
+        """
+        Checks that the user ID kept in a session cookie still names a user in the database.
+        A cookie outlives the database it was issued for (SECRET_KEY stays the same): after the users were
+        recreated or restored under new IDs it would log in someone who owns no projects.
+        Returns 200 if the user exists, 401 if not, 500 if the database can't be asked.
+        """
+        try:
+            key = ObjectId(user_id)
+        except (InvalidId, TypeError):
+            return 401
+        try:
+            user = self._repository.read_record(self._collection_name, {"_id": key})
+        except Exception as e:
+            LoggerService.error(f"Session check exception: {e}")
+            return 500
+        return 200 if user else 401
+
     def try_login(self, sess, name, password):
         try:
-            if sess:
-                # Check if session ID is valid (e.g., user exists)
-                # Since we don't have a specific find by id right now, let's assume it implies a valid session for now or implement it
-                pass
-
             user_id = self.find_user_id(name, password)
             if user_id is not None:
                 return 201, str(user_id)
