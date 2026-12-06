@@ -54,9 +54,7 @@ services:
     restart: unless-stopped
 
   mongodb:
-    # Pinned to the 8.0 line: `latest` is 9.0 now, and a major upgrade must be done on purpose
-    # (setFeatureCompatibilityVersion, backup first), not by a `docker-compose pull`.
-    image: mongo:8.0
+    image: mongo:9.0
     volumes:
       # MONGO_DATA_DIR lets a local env file (.env.local-docker) keep its own database; the server uses the default
       - ${MONGO_DATA_DIR:-./data/mongodb}:/data/db
