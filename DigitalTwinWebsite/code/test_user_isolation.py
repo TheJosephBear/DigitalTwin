@@ -443,10 +443,14 @@ class UserIsolationTestCase(unittest.TestCase):
         asset_dir = os.path.join(root, self.project_p1, 'models', 'e2eabc123')
         # Werkzeug >= 3.1 reads a backslash in the multipart filename as an escape, so '..\..\evil2.obj' reaches us
         # as '....evil2.obj' (older Werkzeug kept the backslashes and we cut the path off): either way it stays here.
-        for raw, saved in [('../../../evil.obj', ('evil.obj',)),
-                           ('..\\..\\evil2.obj', ('evil2.obj', '....evil2.obj')),
-                           ('C:\\Users\\x\\model.obj', ('model.obj', 'C:Usersxmodel.obj'))]:
-            self.assertEqual(upload('e2eabc123', raw).status_code, 201, f"file name {raw!r}")
+        # 'C:Usersxmodel.obj' is a valid name on Linux but not on Windows (the ':'), where the upload is refused.
+        for raw, saved, may_refuse in [('../../../evil.obj', ('evil.obj',), False),
+                                       ('..\\..\\evil2.obj', ('evil2.obj', '....evil2.obj'), False),
+                                       ('C:\\Users\\x\\model.obj', ('model.obj', 'C:Usersxmodel.obj'), os.name == 'nt')]:
+            status = upload('e2eabc123', raw).status_code
+            if may_refuse and status == 400:
+                continue
+            self.assertEqual(status, 201, f"file name {raw!r}")
             self.assertTrue(any(os.path.isfile(os.path.join(asset_dir, s)) for s in saved),
                             f"{raw!r} should be saved in the asset folder as one of {saved!r}, found {os.listdir(asset_dir)!r}")
         for name in ['evil.obj', 'evil2.obj']:
