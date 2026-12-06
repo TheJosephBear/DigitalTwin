@@ -36,7 +36,14 @@ git ftp push
    LOG_LEVEL='INFO'
    ```
 
-2. **Deploy using production compose file**:
+2. **Let the Flask container write the projects folder**. Flask runs as UID 1000, not root, so the bind-mounted
+   folder must belong to that user. Run this once, and again if files in it ever end up owned by root:
+   ```bash
+   sudo chown -R 1000:1000 DigitalTwinWebsite/code/projects
+   ```
+   To use another UID, build with `--build-arg APP_UID=<uid> --build-arg APP_GID=<gid>`.
+
+3. **Deploy using production compose file**:
    ```bash
    docker-compose up --build -d
    ```
@@ -71,7 +78,7 @@ To follow live logs for the Flask container, run:
 docker-compose logs -f flask
 ```
 
-3. **Populate projects into MongoDB in Docker**:
+4. **Populate projects into MongoDB in Docker**:
    To scan the projects folder and populate MongoDB (with an optional `--owner <owner_id>`):
    ```bash
    ./fill_mongo_projects_docker.sh

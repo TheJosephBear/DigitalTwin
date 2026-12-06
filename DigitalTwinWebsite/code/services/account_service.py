@@ -2,6 +2,13 @@ import bcrypt
 from repository.mongo_repository import MongoRepository
 from services.logger_service import LoggerService
 
+
+def _password_bytes(password):
+    # bcrypt only uses the first 72 bytes. bcrypt < 5 cut longer passwords silently, bcrypt 5 raises ValueError:
+    # cut them here so hashes made before the upgrade still match and long passwords don't turn into a 500.
+    return password.encode("utf-8")[:72]
+
+
 class AccountService:
     def __init__(self, repository: MongoRepository):
         self._collection_name = "users"
@@ -16,7 +23,7 @@ class AccountService:
         user = self._repository.read_record(self._collection_name, {"username": name})
         if user:
             # Check if the password matches the stored hash
-            if bcrypt.checkpw(password.encode("utf-8"), user["password"]):
+            if bcrypt.checkpw(_password_bytes(password), user["password"]):
                 return user["_id"]
         return None
 
@@ -30,7 +37,7 @@ class AccountService:
             return None  # User already exists
 
         # Hash the password and prepare the user data
-        hashed_password = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt())
+        hashed_password = bcrypt.hashpw(_password_bytes(password), bcrypt.gensalt())
         register_data = {
             "username": name,
             "password": hashed_password

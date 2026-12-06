@@ -30,7 +30,8 @@ services:
   # Sits behind the VPS-wide nginx, which proxies dtwin.rqa.cz to 127.0.0.1:8050 as before.
   # Serves the WebGL build and the project files itself and passes the rest to Flask (nginx/conf.d/default.conf).
   nginx:
-    image: nginx:1.28-alpine
+    # 1.28 gets no more updates; 1.30 is the current stable line
+    image: nginx:1.30-alpine
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./DigitalTwinWebsite/code/static:/srv/static:ro
@@ -49,7 +50,9 @@ services:
     restart: unless-stopped
 
   mongodb:
-    image: mongo:latest
+    # Pinned to the 8.0 line: `latest` is 9.0 now, and a major upgrade must be done on purpose
+    # (setFeatureCompatibilityVersion, backup first), not by a `docker-compose pull`.
+    image: mongo:8.0
     volumes:
       - ./data/mongodb:/data/db
       - ./mongo-init:/docker-entrypoint-initdb.d

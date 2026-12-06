@@ -1,12 +1,18 @@
 FROM python:3.13-slim
 
+# Runs as this user, not root. The bind-mounted code/projects folder must be writable by it:
+# on the server, `sudo chown -R 1000:1000 DigitalTwinWebsite/code/projects` once (see README).
+ARG APP_UID=1000
+ARG APP_GID=1000
+RUN groupadd --gid ${APP_GID} app && useradd --uid ${APP_UID} --gid app --create-home --shell /usr/sbin/nologin app
+
 WORKDIR /app
 
 # Install netcat for the wait-for-it script
-RUN apt-get update && apt-get install -y netcat-traditional && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends netcat-traditional && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
@@ -15,6 +21,15 @@ COPY wait-for-it.sh /usr/local/bin/wait-for-it.sh
 RUN chmod +x /usr/local/bin/wait-for-it.sh
 
 WORKDIR /app/code
+
+# Writable without a bind mount too (tests, a bare `docker run`); compose mounts the host folder over it
+RUN mkdir -p projects && chown app:app projects
+
+USER app
+
+# python:slim has no curl or wget
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=4)"]
 
 # 4 processes x 16 threads: a slow model download holds one thread, not a whole worker, so pages and API calls
 # don't queue behind downloads. --timeout is how long a worker may go silent before it is restarted.

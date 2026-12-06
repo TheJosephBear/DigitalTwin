@@ -92,6 +92,12 @@ account_service = AccountService(repo)
 ProjectService.set_repository(repo)
 
 
+@app.route("/healthz")
+def healthz():
+    # For the Docker HEALTHCHECK: answers when gunicorn and Flask do, without touching MongoDB or the WebGL build
+    return "ok", 200
+
+
 @app.route("/")
 @app.route("/home")
 def home():

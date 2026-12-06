@@ -441,9 +441,14 @@ class UserIsolationTestCase(unittest.TestCase):
 
         # Uploaded file names keep only the name, so a path in it can't leave the asset folder
         asset_dir = os.path.join(root, self.project_p1, 'models', 'e2eabc123')
-        for raw, saved in [('../../../evil.obj', 'evil.obj'), ('..\\..\\evil2.obj', 'evil2.obj'), ('C:\\Users\\x\\model.obj', 'model.obj')]:
+        # Werkzeug >= 3.1 reads a backslash in the multipart filename as an escape, so '..\..\evil2.obj' reaches us
+        # as '....evil2.obj' (older Werkzeug kept the backslashes and we cut the path off): either way it stays here.
+        for raw, saved in [('../../../evil.obj', ('evil.obj',)),
+                           ('..\\..\\evil2.obj', ('evil2.obj', '....evil2.obj')),
+                           ('C:\\Users\\x\\model.obj', ('model.obj', 'C:Usersxmodel.obj'))]:
             self.assertEqual(upload('e2eabc123', raw).status_code, 201, f"file name {raw!r}")
-            self.assertTrue(os.path.isfile(os.path.join(asset_dir, saved)), f"{raw!r} should be saved as {saved!r}")
+            self.assertTrue(any(os.path.isfile(os.path.join(asset_dir, s)) for s in saved),
+                            f"{raw!r} should be saved in the asset folder as one of {saved!r}, found {os.listdir(asset_dir)!r}")
         for name in ['evil.obj', 'evil2.obj']:
             self.assertFalse(os.path.exists(os.path.join(root, name)))
             self.assertFalse(os.path.exists(os.path.join(root, self.project_p1, name)))

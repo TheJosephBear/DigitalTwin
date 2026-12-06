@@ -1,0 +1,9 @@
+# Local virtualenv: the image installs requirements.txt itself (a copied venv only carries stale packages)
+venv/
+.venv/
+**/__pycache__/
+**/*.pyc
+# Project data: compose bind-mounts the host folder over code/projects
+code/projects/
+.env
+.env.*
