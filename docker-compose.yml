@@ -3,6 +3,11 @@ services:
     image: ${REGISTRY:-localhost}/digitaltwin:latest
     build:
       context: ./DigitalTwinWebsite
+      # The user Flask runs as, who must own the projects folder (README, server setup step 2).
+      # On the server: your own account's `id -u` / `id -g` in .env, so you can manage the files without sudo.
+      args:
+        - APP_UID=${APP_UID:-1000}
+        - APP_GID=${APP_GID:-1000}
     environment:
       # Variables set in .env file
       - MONGO_URI=${MONGO_URI}

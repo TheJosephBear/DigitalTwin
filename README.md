@@ -49,12 +49,22 @@ git ftp push
    LOG_LEVEL='INFO'
    ```
 
-2. **Let the Flask container write the projects folder**. Flask runs as UID 1000, not root, so the bind-mounted
-   folder must belong to that user. Run this once, and again if files in it ever end up owned by root:
+2. **Let the Flask container write the projects folder**. Flask doesn't run as root but as `APP_UID`:`APP_GID`
+   from `.env` (1000:1000 if unset), and the bind-mounted `DigitalTwinWebsite/code/projects` must belong to that user.
+   Set them to your own account on the server, so the project files are yours on the host too: you can then delete,
+   back up and restore them without sudo. Add the output of `id -u` and `id -g` to `.env`:
    ```bash
-   sudo chown -R 1000:1000 DigitalTwinWebsite/code/projects
+   APP_UID=1001
+   APP_GID=1001
    ```
-   To use another UID, build with `--build-arg APP_UID=<uid> --build-arg APP_GID=<gid>`.
+   The IDs are built into the image, so a change takes effect with `docker-compose up --build -d` (step 3).
+   Then hand the folder to that user, through a root shell in the running container (no sudo needed;
+   `app` is the container's user, with the IDs it was built with):
+   ```bash
+   docker-compose exec --user root flask chown -R app:app /app/code/projects
+   ```
+   Run it again whenever files in the folder end up owned by someone else (e.g. unpacked as root): creating or saving
+   a project then fails with `Permission denied` in the Flask log.
 
 3. **Deploy using production compose file**:
    ```bash

@@ -1,7 +1,8 @@
 FROM python:3.13-slim
 
-# Runs as this user, not root. The bind-mounted code/projects folder must be writable by it:
-# on the server, `sudo chown -R 1000:1000 DigitalTwinWebsite/code/projects` once (see README).
+# Runs as this user, not root. docker-compose.yml sets the IDs from APP_UID / APP_GID in .env. The bind-mounted
+# code/projects folder must belong to it: `docker-compose exec --user root flask chown -R app:app /app/code/projects`
+# once (README, server setup step 2).
 ARG APP_UID=1000
 ARG APP_GID=1000
 RUN groupadd --gid ${APP_GID} app && useradd --uid ${APP_UID} --gid app --create-home --shell /usr/sbin/nologin app

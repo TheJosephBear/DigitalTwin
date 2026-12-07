@@ -89,9 +89,16 @@ echo "Restoring the database..."
 if [ "$WITH_PROJECTS" -eq 1 ]; then
     echo "Unpacking the projects folder..."
     # Through stdin: GNU tar would take a "C:/..." file name (Git Bash) for a remote host
-    tar -xzf - -C DigitalTwinWebsite/code < "$PROJECTS_TAR"
+    # Flask must own what is unpacked here (APP_UID in the env file); a root shell in its container can hand it over
+    CHOWN_HINT="${COMPOSE[*]} exec --user root flask chown -R app:app /app/code/projects"
+    if ! tar -xzf - -C DigitalTwinWebsite/code < "$PROJECTS_TAR"; then
+        echo "Error: unpacking failed. If it was 'Permission denied', the folder belongs to another user: run" >&2
+        echo "  $CHOWN_HINT" >&2
+        echo "or unpack as the user Flask runs as (APP_UID in $ENV_FILE)." >&2
+        exit 1
+    fi
     if [ "$(id -u)" -eq 0 ]; then
-        echo "Unpacked as root: run 'chown -R 1000:1000 DigitalTwinWebsite/code/projects' so Flask (UID 1000) can write it."
+        echo "Unpacked as root: run '$CHOWN_HINT' so Flask can write it."
     fi
 fi
 
