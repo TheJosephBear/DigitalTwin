@@ -308,7 +308,9 @@ def download_survey_data():
     else:
         try_response_error_codes(service_response)
     '''
-    project_name = request.args.get('project_name').strip()
+    project_name = (request.args.get('project_name') or '').strip()
+    if not project_name:
+        return try_response_error_codes(400)
     status, data = ProjectService.download_survey_data(project_name)
     if status == 200:
         return jsonify(data), 200
@@ -370,9 +372,11 @@ def export_survey_csv():
 
 @app.route("/downloadModels")
 def downloadModels():
-    project_name = request.args.get('project_name').strip()
-    asset_hash = request.args.get('asset_hash').strip()
-    file_name = request.args.get('file_name').strip()
+    project_name = (request.args.get('project_name') or '').strip()
+    asset_hash = (request.args.get('asset_hash') or '').strip()
+    file_name = (request.args.get('file_name') or '').strip()
+    if not project_name or not asset_hash or not file_name:
+        return try_response_error_codes(400)
 
     service_response, service_data = ProjectService.download_models(
         project_name, asset_hash, file_name
@@ -545,7 +549,9 @@ def get_all_projects():
 
 @app.route('/generate_iframe', methods=['GET'])
 def generate_iframe():
-    project_name = request.args.get('project_name').strip()
+    project_name = (request.args.get('project_name') or '').strip()
+    if not project_name:
+        return try_response_error_codes(400)
 
     service_response, service_data = tools.generate_iframe(project_name)
 
