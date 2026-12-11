@@ -1,3 +1,12 @@
+# The logs are kept in day files in ./logs on the host, deleted after LOG_RETENTION_DAYS (service "logs", README "Logs").
+# What docker-compose logs shows is only a short buffer: LOG_MAX_FILE files of LOG_MAX_SIZE per container, the oldest
+# deleted when they are full. Takes effect for containers created after the change (docker-compose up -d).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: ${LOG_MAX_FILE:-3}
+
 services:
   flask:
     image: ${REGISTRY:-localhost}/digitaltwin:latest
@@ -17,10 +26,24 @@ services:
       - SECRET_KEY=${SECRET_KEY}
       - FLASK_ENV=${FLASK_ENV}
       - LOG_LEVEL=${LOG_LEVEL}
+      # What the log keeps about visitors (README, "Logs"). The defaults keep everything but the debugging detail:
+      # override them in .env (0 turns a setting off; LOG_CLIENT_IP is full, masked or off)
+      - LOG_CLIENT_IP=${LOG_CLIENT_IP:-full}
+      - LOG_REQUESTS=${LOG_REQUESTS:-1}
+      - LOG_QUERY_STRING=${LOG_QUERY_STRING:-1}
+      - LOG_USER_AGENT=${LOG_USER_AGENT:-1}
+      - LOG_USER_ID=${LOG_USER_ID:-1}
+      - LOG_USERNAMES=${LOG_USERNAMES:-1}
+      - LOG_SECURITY_EVENTS=${LOG_SECURITY_EVENTS:-1}
+      - LOG_DEBUG_DATA=${LOG_DEBUG_DATA:-0}
+      - LOG_TRACEBACKS=${LOG_TRACEBACKS:-1}
       # The nginx service is in front: trust its X-Forwarded-* headers, let it send the project files
       - BEHIND_NGINX=1
+      # Day files app-YYYY-MM-DD.log, in logs/flask on the host
+      - LOG_DIR=/app/logs
     volumes:
       - ./DigitalTwinWebsite/code/projects:/app/code/projects
+      - ./logs/flask:/app/logs
       - ./DigitalTwinWebsite/code/static:/app/code/static
       # The WebGL build. EDITOR_BUILD_DIR points it at the Unity project's build folder on a dev PC, where
       # static/Unity/EditorBuild is a junction that containers can't follow; the default mounts the folder over itself.
@@ -28,12 +51,15 @@ services:
     depends_on:
       mongodb:
         condition: service_healthy
+      logs:
+        condition: service_healthy
     networks:
       - app-network
     # Not published: only nginx reaches it (flask:5000)
     expose:
       - "5000"
     restart: unless-stopped
+    logging: *logging
 
   # Sits behind the VPS-wide nginx, which proxies dtwin.rqa.cz to 127.0.0.1:8050 as before.
   # Serves the WebGL build and the project files itself and passes the rest to Flask (nginx/conf.d/default.conf).
@@ -45,8 +71,13 @@ services:
       - ./DigitalTwinWebsite/code/static:/srv/static:ro
       - ${EDITOR_BUILD_DIR:-./DigitalTwinWebsite/code/static/Unity/EditorBuild}:/srv/static/Unity/EditorBuild:ro
       - ./DigitalTwinWebsite/code/projects:/srv/projects:ro
+      # Day files access-YYYY-MM-DD.log, in logs/nginx on the host
+      - ./logs/nginx:/var/log/dtwin
     depends_on:
-      - flask
+      flask:
+        condition: service_started
+      logs:
+        condition: service_healthy
     networks:
       - app-network
     ports:
@@ -57,6 +88,7 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+    logging: *logging
 
   mongodb:
     image: mongo:9.0
@@ -81,6 +113,30 @@ services:
       retries: 3
       start_period: 20s
     restart: unless-stopped
+    logging: *logging
+
+  # Hands the folders in ./logs to the users that write them, then deletes log files older than LOG_RETENTION_DAYS
+  # days, once an hour (logs-cleanup.sh)
+  logs:
+    image: alpine:3
+    command: ["/bin/sh", "/logs-cleanup.sh"]
+    environment:
+      - LOG_RETENTION_DAYS=${LOG_RETENTION_DAYS:-30}
+      - APP_UID=${APP_UID:-1000}
+      - APP_GID=${APP_GID:-1000}
+    volumes:
+      - ./logs:/logs
+      - ./logs-cleanup.sh:/logs-cleanup.sh:ro
+    # Healthy once the folders are ready, so flask and nginx start after that
+    # (start_interval would need Docker Engine 25; a short interval works everywhere)
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    network_mode: none
+    restart: unless-stopped
+    logging: *logging
 
 networks:
   app-network:

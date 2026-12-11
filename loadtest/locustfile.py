@@ -259,8 +259,7 @@ class EditorUser(DigitalTwinUser):
 
     def own_projects(self):
         with self.client.get("/getAllProjects", name="/getAllProjects", catch_response=True) as response:
-            # The server answers 201 here
-            if response.status_code not in (200, 201):
+            if response.status_code != 200:
                 response.failure(f"HTTP {response.status_code}")
                 return []
             response.success()

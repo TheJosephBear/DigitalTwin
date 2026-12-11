@@ -18,6 +18,9 @@ instance/
 data/
 backups/
 
+# Log day files (docker-compose.yml, service "logs")
+/logs/
+
 # Projects
 projects/
 

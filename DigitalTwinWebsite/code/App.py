@@ -1,6 +1,7 @@
 from flask import Flask, request, session, render_template, make_response, jsonify, url_for, send_file, send_from_directory, abort, g
 import os
 import argparse
+import logging
 from dotenv import load_dotenv
 import tomli
 from flask_cors import CORS
@@ -13,6 +14,7 @@ from email.header import decode_header
 from urllib.parse import quote
 import unicodedata
 from werkzeug.middleware.proxy_fix import ProxyFix
+from itsdangerous import BadSignature, SignatureExpired
 
 # region: Arg parser and environment setup
 IS_LOCAL = False # default to production mode, can be overridden by --local flag
@@ -62,8 +64,28 @@ with open(config_path, "rb") as file:
 LoggerService.configure_app_logger(app)
 LoggerService.log_startup_info()
 
-app.before_request(LoggerService.create_request_logger())
-app.after_request(LoggerService.create_response_logger())
+# Requests that change a user's data or hand it out, logged as security events with their result (LOG_SECURITY_EVENTS).
+# None: the route logs its own events.
+SECURITY_EVENTS = {
+    "login": None,
+    "register": None,
+    "logout": None,
+    "create_project": "project_create",
+    "edit_project_name": "project_rename",
+    "edit_project": "project_edit",
+    "duplicate_project": "project_duplicate",
+    "delete_project": "project_delete",
+    "upload_editor_data": "project_save",
+    "upload_model_files": "model_upload",
+    "upload_image_files": "image_upload",
+    "upload_preview_image": "preview_upload",
+    "upload_survey_data": "survey_save",
+    "upload_survey_response": "survey_response",
+    "download_survey_responses": "survey_responses_download",
+    "export_survey_csv": "survey_responses_export",
+}
+# First, so the other before_request hooks log with the request ID
+LoggerService.register_request_hooks(app, SECURITY_EVENTS)
 
 # Request values that become folder or file names on disk, and what a valid one is. A crafted value ("../..", "a/b")
 # could otherwise point outside the projects folder. Checked for every route here; the services check again.
@@ -78,13 +100,35 @@ PATH_PARAMS = {
 
 
 @app.before_request
+def drop_invalid_session_cookie():
+    """
+    Flask ignores a session cookie it can't verify without a word: one signed with another server's SECRET_KEY (a
+    client that was logged in to a different test server), an edited one, or one older than the session lifetime.
+    Logged as a security event, and deleted with the response so the client stops sending it.
+    """
+    cookie = request.cookies.get(app.config["SESSION_COOKIE_NAME"])
+    serializer = app.session_interface.get_signing_serializer(app) if cookie else None
+    if serializer is None:
+        return
+    try:
+        serializer.loads(cookie, max_age=int(app.permanent_session_lifetime.total_seconds()))
+    except SignatureExpired:
+        LoggerService.security("invalid_session_cookie", level=logging.WARNING, reason="expired")
+        session.modified = True
+    except BadSignature:
+        LoggerService.security("invalid_session_cookie", level=logging.WARNING, reason="bad_signature")
+        session.modified = True
+
+
+@app.before_request
 def reject_unsafe_path_params():
     for key, is_valid in PATH_PARAMS.items():
         for source in (request.args, request.form):
             for value in source.getlist(key):
                 # Missing or empty values are left to the routes (/download_image_files sends an unused, sometimes empty file_name)
                 if value and not is_valid(value):
-                    LoggerService.warning(f"Rejected {request.method} {request.path}: invalid {key} {value!r}")
+                    LoggerService.security("invalid_parameter", level=logging.WARNING, method=request.method,
+                                           path=request.path, parameter=key, value=value)
                     return make_response(jsonify({'message': f'Invalid {key}', 'code': 'BAD_REQUEST'}), 400)
 
 repo = MongoRepository(uri=os.getenv("MONGO_URI"), database_name=config["database"]["database_name"])
@@ -195,9 +239,8 @@ def upload_model_files():
     project_name = request.form.get("project_name")
     asset_hash = request.form.get("asset_hash")
 
-    LoggerService.info(f"Model upload request for project: {project_name}, hash: {asset_hash}")
-    LoggerService.info(f"Files received: {list(request.files.keys())}")
-    LoggerService.info(f"Model size: {request.content_length} bytes")
+    LoggerService.debug_data(f"Model upload for project {project_name!r}, asset {asset_hash}: "
+                             f"files {list(request.files.keys())}, {request.content_length} bytes")
 
     service_response, service_data = ProjectService.upload_model(project_name, asset_hash, request.files, user_id=user_id)
 
@@ -217,7 +260,8 @@ def upload_image_files():
     asset_hash = request.form.get('asset_hash')
     files = request.files
 
-    LoggerService.info(f"Image upload request for project: {project_name}, hash: {asset_hash}")
+    LoggerService.debug_data(f"Image upload for project {project_name!r}, asset {asset_hash}: "
+                             f"files {list(files.keys())}, {request.content_length} bytes")
 
     status, _ = ProjectService.upload_image(project_name, asset_hash, files, user_id=user_id)
 
@@ -416,8 +460,8 @@ def list_model_files():
 
     except FileNotFoundError:
         return make_response({"message": "Project not found"}, 404)
-    except Exception as e:
-        print(e)
+    except Exception:
+        LoggerService.exception(f"Listing model files of {project_name!r}, asset {asset_hash} failed")
         return make_response({"message": "Server error"}, 500)
 
 
@@ -463,10 +507,9 @@ def edit_project():
     if not user_id:
         return try_response_error_codes(401)
 
-    print(request.form.get("oldProjectName"))
-    print(request.form.get("projectName"))
-    print(request.form.get("projectDescription"))
-    print(request.form.get("projectImageID"))
+    LoggerService.debug_data("Edit project: " + ", ".join(
+        f"{key}={request.form.get(key)!r}"
+        for key in ("oldProjectName", "projectName", "projectDescription", "projectImageID")))
     # The current name of the project folder used to look it up
     old_name = request.form.get("oldProjectName")
 
@@ -536,13 +579,12 @@ def get_all_projects():
         return try_response_error_codes(401)
 
     service_response, service_data = ProjectService.get_all_projects(owner_id=user_id)
-    LoggerService.info(f"Get all projects response code: {service_response}")
-    LoggerService.info(f"Get all projects data: {service_data}")
+    LoggerService.debug_data(f"Projects of the user: {service_data}")
 
     if service_response == 200:
-        print("SENDING DATA: ", service_data)
         data = {'projects': service_data, 'code': 'SUCCESS'}
-        return make_response(jsonify(data), 201)
+        # 200, not 201 (nothing is created). The Unity editor takes any 2xx as success (UnityWebRequest.Result.Success).
+        return make_response(jsonify(data), 200)
     else:
         return try_response_error_codes(service_response)
 
@@ -567,7 +609,6 @@ def login():
     password = request.form.get("password")
 
     g = session.get('logged_in_id')
-    LoggerService.info(f"Login attempt for user: {name}")
 
     if g:
         # The cookie is signed, but the user it names may be gone (users recreated or restored under new IDs)
@@ -576,12 +617,22 @@ def login():
             return make_response(jsonify({'message': 'Already logged in', 'code': 'SUCCESS', 'user_id': str(g)}), 200)
         if session_status == 500:
             return try_response_error_codes(500)
-        LoggerService.warning(f"Session names unknown user {g!r}, logging it out")
+        LoggerService.security("session_unknown_user", level=logging.WARNING, user=str(g))
         session.pop('logged_in_id', None)
         g = None
 
     service_response, service_data = account_service.try_login(g, name, password)
-    LoggerService.info(f"Login response code: {service_response}")
+    if service_response == 201:
+        LoggerService.security("login", result="ok", username=name, user=service_data)
+    else:
+        if service_response != 401:
+            result = "error"
+        elif not name:
+            # Nothing typed: a client trying its stored session, which isn't valid here (see invalid_session_cookie)
+            result = "no_credentials"
+        else:
+            result = "wrong_credentials"
+        LoggerService.security("login", level=logging.WARNING, username=name, status=service_response, result=result)
 
     if service_response == 201:
         session['logged_in_id'] = service_data
@@ -593,6 +644,7 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
+    LoggerService.security("logout")
     session.pop('logged_in_id', None)
     return make_response(jsonify({'message': 'Logged out successfully', 'code': 'SUCCESS'}), 200)
 
@@ -601,10 +653,10 @@ def logout():
 def register():
     username = request.form.get("username")
     password = request.form.get("password")
-    LoggerService.info(f"Register attempt for user: {username}")
-
     service_response, service_data = account_service.try_register(username, password)
-    LoggerService.info(f"Register response code: {service_response}")
+    result = {201: "ok", 409: "name_taken"}.get(service_response, "error")
+    LoggerService.security("register", level=logging.INFO if result == "ok" else logging.WARNING,
+                           result=result, username=username, status=service_response)
 
     if service_response == 201:
         data = {'message': 'Registered sucessfuly', 'code': 'SUCCESS'}

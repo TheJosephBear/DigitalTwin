@@ -71,8 +71,8 @@ class AccountService:
             return 401
         try:
             user = self._repository.read_record(self._collection_name, {"_id": key})
-        except Exception as e:
-            LoggerService.error(f"Session check exception: {e}")
+        except Exception:
+            LoggerService.exception("Session check failed")
             return 500
         return 200 if user else 401
 
@@ -83,8 +83,8 @@ class AccountService:
                 return 201, str(user_id)
             else:
                 return 401, None # Unauthorized - User not found or invalid credentials
-        except Exception as e:
-            LoggerService.info(f"Login exception: {e}")
+        except Exception:
+            LoggerService.exception("Login failed with an error")
             return 500, None
 
     def try_register(self, name, password):
@@ -93,10 +93,10 @@ class AccountService:
                 if self.register_new_user(name, password) == True:
                     return 201, None
                 else:
-                    LoggerService.info(f"User exists!")
+                    LoggerService.error("Register: the new user was not saved")
                     return 500, None
             else:
                 return 409, None
-        except Exception as e:
-            LoggerService.info(f"Register exception: {e}")
+        except Exception:
+            LoggerService.exception("Register failed with an error")
             return 500, None

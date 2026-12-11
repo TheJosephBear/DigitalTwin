@@ -34,12 +34,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 # 4 processes x 16 threads: a slow model download holds one thread, not a whole worker, so pages and API calls
 # don't queue behind downloads. --timeout is how long a worker may go silent before it is restarted.
+# No gunicorn access log: it would only see nginx's address; Flask logs each request with the visitor's (LOG_REQUESTS).
 CMD ["gunicorn", \
      "-w", "4", \
      "--threads", "16", \
      "--timeout", "120", \
      "-b", "0.0.0.0:5000", \
-     "--access-logfile", "-", \
      "--error-logfile", "-", \
      "--log-level", "info", \
      "--capture-output", \

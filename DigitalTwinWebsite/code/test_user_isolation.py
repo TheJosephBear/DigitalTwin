@@ -166,7 +166,7 @@ class UserIsolationTestCase(unittest.TestCase):
 
         # User 1 gets all projects
         list1_res = self.client1.get('/getAllProjects')
-        self.assertEqual(list1_res.status_code, 201)
+        self.assertEqual(list1_res.status_code, 200)
         data1 = json.loads(list1_res.data.decode('utf-8'))
         p1_names = [p['projectName'] for p in data1['projects']]
         self.assertIn(self.project_p1, p1_names, "User 1 should see their own project P1")
@@ -174,7 +174,7 @@ class UserIsolationTestCase(unittest.TestCase):
 
         # User 2 gets all projects
         list2_res = self.client2.get('/getAllProjects')
-        self.assertEqual(list2_res.status_code, 201)
+        self.assertEqual(list2_res.status_code, 200)
         data2 = json.loads(list2_res.data.decode('utf-8'))
         p2_names = [p['projectName'] for p in data2['projects']]
         self.assertIn(self.project_p2, p2_names, "User 2 should see their own project P2")
@@ -308,7 +308,7 @@ class UserIsolationTestCase(unittest.TestCase):
 
         # Verify initial values via getAllProjects: hasSurvey = False, respondentCount = 0
         get_res = self.client1.get('/getAllProjects')
-        self.assertEqual(get_res.status_code, 201)
+        self.assertEqual(get_res.status_code, 200)
         projects = json.loads(get_res.data.decode('utf-8'))['projects']
         p1 = next((p for p in projects if p['projectName'] == self.project_p1), None)
         self.assertIsNotNone(p1)

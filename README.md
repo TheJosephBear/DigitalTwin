@@ -122,3 +122,44 @@ docker-compose logs -f flask
    are kept. On Windows use the `.ps1` or `.bat` versions (`-EnvFile`, `-NoProjects`, `-Projects`, `-Yes`); for the
    local Docker stack pass `--env-file .env.local-docker` / `-EnvFile .env.local-docker`. `backups/` is git-ignored:
    copy backups off the server as well.
+
+## Logs
+
+The Docker stack keeps its logs in day files on the host, in `logs/` next to `docker-compose.yml` (git-ignored):
+
+| File | Written by | What's in it |
+| --- | --- | --- |
+| `logs/nginx/access-YYYY-MM-DD.log` | nginx | every request, including the WebGL build and the project files nginx sends itself |
+| `logs/flask/app-YYYY-MM-DD.log` | Flask, gunicorn | the requests Flask answers, security events, errors with tracebacks, worker restarts |
+
+The day is in UTC. The `logs` service creates the folders, hands them to the users that write them (`APP_UID`:`APP_GID`
+for Flask, 101:101 for nginx's workers) and deletes files not written for `LOG_RETENTION_DAYS` days (default 30),
+once an hour (`logs-cleanup.sh`). That is the retention to state in the privacy policy. The files nginx creates
+belong to user 101: read them as yourself, delete them with sudo or let the `logs` service do it.
+
+`docker-compose logs -f flask` (or `nginx`, `mongodb`) shows the same lines live. Docker keeps that copy only as a
+short buffer: at most `LOG_MAX_FILE` files of `LOG_MAX_SIZE` per container (default 3 x 10 MB), the oldest deleted
+when they are full. A change to it takes effect for recreated containers (`docker-compose up -d`).
+
+What is logged about visitors is chosen in `.env`; the defaults (set in `docker-compose.yml`) keep everything but the
+debugging detail. Before release, turn off what isn't needed and describe the rest in the privacy policy.
+
+| Variable | Default | What it keeps |
+| --- | --- | --- |
+| `LOG_CLIENT_IP` | `full` | the visitor's IP address in Flask's lines: `full`, `masked` (last part zeroed: `1.2.3.0`, IPv6 `/48`) or `off` |
+| `LOG_REQUESTS` | `1` | one line per request Flask answers: method, path, status, time taken |
+| `LOG_QUERY_STRING` | `1` | the query string in those lines (`?project_name=...`) |
+| `LOG_USER_AGENT` | `1` | the browser's User-Agent in those lines |
+| `LOG_USER_ID` | `1` | the logged-in user's ID in request lines and security events |
+| `LOG_USERNAMES` | `1` | the login name typed at login and registration, also when the login fails |
+| `LOG_SECURITY_EVENTS` | `1` | `security event=...` lines: logins, registrations, logouts, refused access (401/403), session cookies that don't verify (another server's, edited or expired: deleted with the response), invalid parameters, changes to projects, survey uploads and downloads |
+| `LOG_DEBUG_DATA` | `0` | extra detail for debugging: form values of a project edit, uploaded file names, the user's project list |
+| `LOG_TRACEBACKS` | `1` | the full traceback of errors the services catch |
+| `LOG_RETENTION_DAYS` | `30` | how many days the day files in `logs/` are kept |
+| `LOG_MAX_SIZE`, `LOG_MAX_FILE` | `10m`, `3` | the buffer behind `docker-compose logs` (above) |
+
+`0` turns a setting off. Run without Docker (`python App.py --local`), Flask logs only to the console, with every
+setting on unless `.env.local` says otherwise; set `LOG_DIR` there to get day files too. nginx's format is chosen at
+the two `access_log` lines in `nginx/conf.d/default.conf`: `full`, `masked` or `noip`, the same choice as
+`LOG_CLIENT_IP`. Both logs give each request an ID (`rid=` in nginx's line, `[...]` at the start of Flask's lines), so
+the lines of one request can be matched. Passwords, session cookies and uploaded file contents are never logged.

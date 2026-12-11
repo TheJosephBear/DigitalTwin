@@ -49,7 +49,7 @@ class ProjectService:
                 if doc and doc.get("owner"):
                     return str(doc.get("owner"))
             except Exception as err:
-                LoggerService.error(f"Error checking project owner in Mongo: {err}")
+                LoggerService.exception(f"Error checking project owner in Mongo: {err}")
 
         # Fallback to saveData.txt
         try:
@@ -79,7 +79,7 @@ class ProjectService:
                         r.read_record(ProjectService.PROJECT_COLLECTION, {"name": project_name}):
                     return True
             except Exception as err:
-                LoggerService.error(f"Error checking if project exists in Mongo: {err}")
+                LoggerService.exception(f"Error checking if project exists in Mongo: {err}")
 
         save_path = os.path.join(ProjectService.project_path(project_name), "saveData.txt")
         try:
@@ -122,7 +122,7 @@ class ProjectService:
 
             return 201, None
         except Exception as e:
-            print(f"Upload Image Error: {e}")
+            LoggerService.exception(f"Upload Image Error: {e}")
             return 500, None
 
     @staticmethod
@@ -151,7 +151,7 @@ class ProjectService:
         except FileNotFoundError:  # no such project
             return 404, None
         except Exception as e:
-            print(f"Download Image Error: {e}")
+            LoggerService.exception(f"Download Image Error: {e}")
             return 500, None
 
     @staticmethod
@@ -176,7 +176,7 @@ class ProjectService:
             file.save(os.path.join(preview_folder, sanitize_upload_filename(file.filename)))
             return 201, None
         except Exception as e:
-            print(f"Upload Preview Error: {e}")
+            LoggerService.exception(f"Upload Preview Error: {e}")
             return 500, None
 
     @staticmethod
@@ -197,7 +197,7 @@ class ProjectService:
         except FileNotFoundError:  # no such project
             return 404, None
         except Exception as e:
-            print(f"Download Preview Error: {e}")
+            LoggerService.exception(f"Download Preview Error: {e}")
             return 500, None
 
     @staticmethod
@@ -231,7 +231,7 @@ class ProjectService:
                         {"updated_at": now}
                     )
                 except Exception as mongo_err:
-                    LoggerService.error(f"Error updating project in Mongo: {mongo_err}")
+                    LoggerService.exception(f"Error updating project in Mongo: {mongo_err}")
 
             return 200, None
         except Exception as e:
@@ -263,7 +263,7 @@ class ProjectService:
             try:
                 os.makedirs(asset_dir, exist_ok=True)
             except OSError as makedirs_err:
-                LoggerService.error(
+                LoggerService.exception(
                     f"Failed to create asset directory '{asset_dir}': {makedirs_err!r}"
                 )
                 return 500, "Failed to create asset directory"
@@ -323,7 +323,7 @@ class ProjectService:
                         saved_files += 1
                         LoggerService.info(f"Saved file: {file_path} ({file.content_length} bytes)")
                     except Exception as write_err:
-                        LoggerService.error(f"Failed to write file {file_path}: {write_err!r}")
+                        LoggerService.exception(f"Failed to write file {file_path}: {write_err!r}")
 
             if saved_files == 0:
                 # Nothing was actually written — do NOT report success.
@@ -340,7 +340,7 @@ class ProjectService:
 
             return 201, None
         except Exception as e:
-            LoggerService.error(f"Error uploading model files: {e!r}")
+            LoggerService.exception(f"Error uploading model files: {e!r}")
             return 500, None
 
     @staticmethod
@@ -393,14 +393,14 @@ class ProjectService:
                 if proj_res.get("matched_count", 0) == 0:
                     r.update_record(ProjectService.PROJECT_COLLECTION, {"name": project_name}, {"hasSurvey": has_survey})
             except Exception as proj_err:
-                LoggerService.error(f"Error updating hasSurvey in project doc: {proj_err}")
+                LoggerService.exception(f"Error updating hasSurvey in project doc: {proj_err}")
 
             return res_code, res_msg
 
         except json.JSONDecodeError:
             return 400, "Invalid JSON format"
         except Exception as e:
-            print(f"Error saving survey to Mongo: {e}")
+            LoggerService.exception(f"Error saving survey to Mongo: {e}")
             return 500, str(e)
 
     @staticmethod
@@ -421,7 +421,7 @@ class ProjectService:
             else:
                 return 404, "Survey not found"
         except Exception as e:
-            print(f"Error fetching survey: {e}")
+            LoggerService.exception(f"Error fetching survey: {e}")
             return 500, None
 
     @staticmethod
@@ -456,13 +456,13 @@ class ProjectService:
                 if proj_res.get("matched_count", 0) == 0:
                     r.update_record(ProjectService.PROJECT_COLLECTION, {"name": project_name}, update_op)
             except Exception as proj_err:
-                LoggerService.error(f"Error updating respondentCount in project doc: {proj_err}")
+                LoggerService.exception(f"Error updating respondentCount in project doc: {proj_err}")
 
             return 201, "Response submitted successfully"
         except json.JSONDecodeError:
             return 400, "Invalid JSON format"
         except Exception as e:
-            print(f"Error saving survey response to Mongo: {e}")
+            LoggerService.exception(f"Error saving survey response to Mongo: {e}")
             return 500, str(e)
 
     @staticmethod
@@ -486,7 +486,7 @@ class ProjectService:
 
             return 200, records
         except Exception as e:
-            print(f"Error fetching survey responses: {e}")
+            LoggerService.exception(f"Error fetching survey responses: {e}")
             return 500, None
 
     @staticmethod
@@ -749,7 +749,7 @@ class ProjectService:
             return 200, csv_content
 
         except Exception as e:
-            print(f"Error exporting survey responses CSV: {e}")
+            LoggerService.exception(f"Error exporting survey responses CSV: {e}")
             return 500, str(e)
 
     @staticmethod
@@ -765,7 +765,7 @@ class ProjectService:
         except FileNotFoundError:  # no such project
             return 404, None
         except Exception as e:
-            LoggerService.error(f"Download data of {name!r} failed: {e}")
+            LoggerService.exception(f"Download data of {name!r} failed: {e}")
             return 500, None
 
     @staticmethod
@@ -844,11 +844,11 @@ class ProjectService:
                     else:
                         ProjectService.repo.create_record(ProjectService.PROJECT_COLLECTION, project_doc)
                 except Exception as mongo_err:
-                    LoggerService.error(f"Error saving project to Mongo: {mongo_err}")
+                    LoggerService.exception(f"Error saving project to Mongo: {mongo_err}")
 
             return 201, None
         except Exception as e:
-            print(f"Failed to create project {name} with data: {e}")
+            LoggerService.exception(f"Failed to create project {name} with data: {e}")
             return 500, None
 
 
@@ -868,13 +868,13 @@ class ProjectService:
                         ProjectService.repo.delete_record(ProjectService.PROJECT_COLLECTION, {"projectName": name})
                         ProjectService.repo.delete_record(ProjectService.PROJECT_COLLECTION, {"name": name})
                     except Exception as mongo_err:
-                        LoggerService.error(f"Error deleting project from Mongo: {mongo_err}")
+                        LoggerService.exception(f"Error deleting project from Mongo: {mongo_err}")
 
                 return 200, None
             else:
                 return 404, None
         except Exception as e:
-            print(f"Failed to delete project {name}: {e}")
+            LoggerService.exception(f"Failed to delete project {name}: {e}")
             return 500, None
 
     @staticmethod
@@ -918,11 +918,11 @@ class ProjectService:
                         {"projectName": new_name, "name": new_name, "updated_at": now}
                     )
                 except Exception as mongo_err:
-                    LoggerService.error(f"Error updating project name in Mongo: {mongo_err}")
+                    LoggerService.exception(f"Error updating project name in Mongo: {mongo_err}")
 
             return 200, None
         except Exception as e:
-            print(f"Failed to edit project name {old_name} to {new_name}: {e}")
+            LoggerService.exception(f"Failed to edit project name {old_name} to {new_name}: {e}")
             return 500, None
 
     @staticmethod
@@ -942,7 +942,7 @@ class ProjectService:
             new_path = ProjectService.project_path(sanitized_new)
 
             if not os.path.exists(old_path):
-                print(f"Error: Path does not exist {old_path}")
+                LoggerService.warning(f"Edit project: folder does not exist {old_path}")
                 return 404, None
 
             # 1. Handle physical directory rename using sanitized names
@@ -999,11 +999,11 @@ class ProjectService:
                         update_data
                     )
                 except Exception as mongo_err:
-                    LoggerService.error(f"Error editing project metadata in Mongo: {mongo_err}")
+                    LoggerService.exception(f"Error editing project metadata in Mongo: {mongo_err}")
 
             return 200, None
         except Exception as e:
-            print(f"Error editing project metadata: {e}")
+            LoggerService.exception(f"Error editing project metadata: {e}")
             return 500, None
 
     @staticmethod
@@ -1085,7 +1085,7 @@ class ProjectService:
                 }
                 ProjectService.repo.create_record(ProjectService.PROJECT_COLLECTION, new_doc)
             except Exception as mongo_err:
-                LoggerService.error(f"Error saving duplicated project to Mongo: {mongo_err}")
+                LoggerService.exception(f"Error saving duplicated project to Mongo: {mongo_err}")
 
         return 201, None
 
@@ -1117,7 +1117,7 @@ class ProjectService:
                         })
                     return 200, projects
                 except Exception as mongo_err:
-                    LoggerService.error(f"Error fetching projects from Mongo: {mongo_err}")
+                    LoggerService.exception(f"Error fetching projects from Mongo: {mongo_err}")
 
             root = ProjectService.projects_root
             projects = []
@@ -1148,7 +1148,7 @@ class ProjectService:
             return 200, projects  # Return list directly
 
         except Exception as e:
-            LoggerService.error(f"Error in get_all_projects: {e}")
+            LoggerService.exception(f"Error in get_all_projects: {e}")
             return 500, None
 
 
@@ -1180,10 +1180,10 @@ class Project:
     def setup_project_directories(self):
         """Create the project directory and models directory if they don't exist."""
         if not os.path.exists(self.project_dir):
-            print("directory for project data didnt exist, i created a new one")
+            LoggerService.info(f"Created project folder {self.project_dir}")
             os.makedirs(self.project_dir)
         if not os.path.exists(self.models_dir):
-            print("directory for project models didnt exist, i created a new one")
+            LoggerService.info(f"Created models folder {self.models_dir}")
             os.makedirs(self.models_dir)
         if not os.path.exists(self.images_dir):
             os.makedirs(self.images_dir)
