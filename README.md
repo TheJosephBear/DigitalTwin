@@ -77,6 +77,18 @@ git ftp push
    ```
    Note: `.env` file is implicit, for specifying use `--env-file .env`
 
+   **docker-compose 1.29.2 on the server can't recreate containers.** With Docker Engine 25 or newer it stops the old
+   container, then fails with `KeyError: 'ContainerConfig'` and leaves the service down (the stopped container
+   renamed to `<id>_digitaltwin_<service>_1`). It does this for every container whose image or settings changed.
+   Remove the container first, then start it; one service at a time keeps the others running:
+   ```bash
+   docker-compose rm -sf <service>
+   docker-compose up -d --build --no-deps <service>
+   ```
+   After a failed `up`, `docker rm <id>_digitaltwin_<service>_1` and the two commands above bring it back. The data
+   of MongoDB is in `data/mongodb` and survives this. Docker Compose v2 (`docker compose`: the
+   `docker-compose-plugin` package from Docker's repository, `docker-compose-v2` from Ubuntu's) doesn't have the bug.
+
 To only refresh the Flask container without touching MongoDB, run:
 
 ```bash
@@ -209,8 +221,13 @@ the pattern in `netdata/go.d/web_log.conf` too.
    ```
    It prints `{ ok: 1 }`. To change the password later, change it in `.env` and run the same command with
    `updateUser(\"netdata\", {pwd: process.env.NETDATA_MONGO_PASSWORD})` in place of `createUser(...)`, then step 3.
-3. Recreate the service, which builds its connection from the password: `docker-compose up -d --force-recreate netdata`.
-   Netdata tries MongoDB once when it starts, so it must start after the user exists.
+3. Recreate the service, which builds its connection from the password (removed first: see the docker-compose 1.29.2
+   note in "Server setup & Docker"):
+   ```bash
+   docker-compose rm -sf netdata
+   docker-compose up -d --no-deps netdata
+   ```
+   The MongoDB charts appear within a minute: Netdata tries again every 30 s while the user is missing.
 
 **Load tests.** Run Locust (`loadtest/`) from another computer than the server, or its own CPU use shows up in the
 charts. The charts every second show short spikes that a test's averages hide; pick the test's time range at the top
