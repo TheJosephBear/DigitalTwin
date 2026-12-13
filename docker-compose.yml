@@ -138,10 +138,52 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # Monitoring (README, "Monitoring"): CPU, memory, disk and network of the host and of each container, every second,
+  # plus nginx's requests from logs/nginx and MongoDB's counters. Dashboard on 127.0.0.1:19999 of the host only
+  # (netdata/netdata.conf); reach it through an SSH tunnel. The host network and the mounts below are what Netdata's
+  # Docker guide asks for to see the whole host; only the netdata/ files are ours.
+  netdata:
+    image: netdata/netdata:stable
+    pid: host
+    network_mode: host
+    cap_add:
+      - SYS_PTRACE
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    environment:
+      # No anonymous usage statistics to Netdata
+      - DO_NOT_TRACK=1
+      # MongoDB's counters, with the read-only netdata user and NETDATA_MONGO_PASSWORD from .env (README,
+      # "Monitoring"), through the port mongodb publishes on the host. No password = no MongoDB charts.
+      - NETDATA_MONGO_URI=mongodb://netdata:${NETDATA_MONGO_PASSWORD:-}@127.0.0.1:27018/?authSource=admin
+    volumes:
+      - ./netdata/netdata.conf:/etc/netdata/netdata.conf:ro
+      - ./netdata/go.d/web_log.conf:/etc/netdata/go.d/web_log.conf:ro
+      - ./netdata/go.d/mongodb.conf:/etc/netdata/go.d/mongodb.conf:ro
+      - ./logs/nginx:/host/dtwin/logs/nginx:ro
+      # The collected metrics (size limits in netdata/netdata.conf)
+      - netdata-lib:/var/lib/netdata
+      - netdata-cache:/var/cache/netdata
+      # Disk space of the host's file systems. Docker Desktop can't mount the root of its VM, so .env.local-docker puts
+      # a stand-in there (README, "Running the Docker stack locally")
+      - ${NETDATA_HOST_ROOT_MOUNT:-/:/host/root:ro,rslave}
+      - /etc/passwd:/host/etc/passwd:ro
+      - /etc/group:/host/etc/group:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /etc/os-release:/host/etc/os-release:ro
+      - /var/log:/host/var/log:ro
+      # Container names for the charts
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    logging: *logging
+
 networks:
   app-network:
     driver: bridge
 
-# volumes:
-#   mongodb_data:
-#     driver: local
+volumes:
+  netdata-lib:
+  netdata-cache:

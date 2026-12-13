@@ -23,6 +23,11 @@ docker compose --env-file .env.local-docker up -d --build
 - `EDITOR_BUILD_DIR` is the Unity project's WebGL build folder, e.g. `F:/Programming/DigitalTwin-UnityProjectEditor/EditorBuild`.
   If `static/Unity/EditorBuild` is a junction or symlink to that folder, containers can't follow it (they only see the
   mounted folders), so compose mounts the build folder itself over that path.
+- `NETDATA_HOST_ROOT_MOUNT=./netdata:/host/root:ro`: Docker Desktop can't mount the root of its Linux VM, which the
+  `netdata` service mounts on the server for the disk space charts; this puts a stand-in folder there. Netdata then
+  shows Docker Desktop's VM, not Windows (see [Monitoring](#monitoring)). Its dashboard listens inside that VM, so
+  http://localhost:19999 opens in Windows only with Docker Desktop's host networking on (Settings → Resources →
+  Network).
 
 ## Links to associated projects
 [Digital twin - client](https://github.com/TheJosephBear/DigitalTwin-Client) <br>-
@@ -163,3 +168,50 @@ setting on unless `.env.local` says otherwise; set `LOG_DIR` there to get day fi
 the two `access_log` lines in `nginx/conf.d/default.conf`: `full`, `masked` or `noip`, the same choice as
 `LOG_CLIENT_IP`. Both logs give each request an ID (`rid=` in nginx's line, `[...]` at the start of Flask's lines), so
 the lines of one request can be matched. Passwords, session cookies and uploaded file contents are never logged.
+
+## Monitoring
+
+The `netdata` service ([Netdata](https://learn.netdata.cloud/)) samples the server every second:
+
+- CPU, memory, disk and network of the whole server, and of each container (`flask`, `nginx`, `mongodb`)
+- nginx's requests from `logs/nginx`: requests per second, status codes, response times (`netdata/go.d/web_log.conf`)
+- MongoDB's operations, connections and memory, once `NETDATA_MONGO_URI` is set (below)
+
+It runs on the host network and listens on `127.0.0.1:19999` only, so the dashboard isn't reachable from outside.
+Open it through an SSH tunnel from your own computer, then browse to http://localhost:19999:
+```bash
+ssh -L 19999:127.0.0.1:19999 <user>@<server>
+```
+Netdata offers a Netdata Cloud sign-in: choose "Skip and use the dashboard anonymously". Without an account, the
+Metrics tab (all the charts) and Alerts work; Live and Logs ask to connect the agent to Netdata Cloud, and we don't
+need them (Logs reads the systemd journal, not `logs/`).
+
+Its settings are in `netdata/` (mounted read-only; `docker-compose restart netdata` after a change). Netdata keeps the
+samples on disk in three resolutions: every second for 14 days, every minute for about 3 months, every hour for a
+year, at most about 1.5 GiB together (`netdata/netdata.conf`, in Docker volumes `netdata-lib` and `netdata-cache`). It
+uses about 100-250 MB of RAM and a few percent of one CPU core. It keeps no visitor data: from the nginx log it
+keeps only counts. Anonymous usage statistics to Netdata are off (`DO_NOT_TRACK`).
+
+The nginx charts read the access log in the format of `nginx/conf.d/default.conf`: if you change that format, change
+the pattern in `netdata/go.d/web_log.conf` too.
+
+**MongoDB charts.** Netdata needs a MongoDB user that can only read the server's statistics. Once:
+
+1. Add its password to `.env`, letters and digits only since it goes into a URI:
+   ```bash
+   echo "NETDATA_MONGO_PASSWORD=$(openssl rand -hex 24)" >> .env
+   ```
+2. Create the user. The command reads `.env` in a subshell for the password; the root login comes from the `mongodb`
+   container's own environment (for the local stack, put `.env.local-docker` in both places and add
+   `--env-file .env.local-docker` after `docker-compose`):
+   ```bash
+   (set -a; . ./.env; set +a; docker-compose exec -T -e NETDATA_MONGO_PASSWORD="$NETDATA_MONGO_PASSWORD" mongodb sh -c 'mongosh -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --quiet --eval "db.getSiblingDB(\"admin\").createUser({user: \"netdata\", pwd: process.env.NETDATA_MONGO_PASSWORD, roles: [{role: \"clusterMonitor\", db: \"admin\"}]})"')
+   ```
+   It prints `{ ok: 1 }`. To change the password later, change it in `.env` and run the same command with
+   `updateUser(\"netdata\", {pwd: process.env.NETDATA_MONGO_PASSWORD})` in place of `createUser(...)`, then step 3.
+3. Recreate the service, which builds its connection from the password: `docker-compose up -d --force-recreate netdata`.
+   Netdata tries MongoDB once when it starts, so it must start after the user exists.
+
+**Load tests.** Run Locust (`loadtest/`) from another computer than the server, or its own CPU use shows up in the
+charts. The charts every second show short spikes that a test's averages hide; pick the test's time range at the top
+of the dashboard.
