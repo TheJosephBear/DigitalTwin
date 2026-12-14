@@ -81,6 +81,7 @@ SECURITY_EVENTS = {
     "upload_preview_image": "preview_upload",
     "upload_survey_data": "survey_save",
     "upload_survey_response": "survey_response",
+    "record_viewer_visit": "viewer_visit",
     "download_survey_responses": "survey_responses_download",
     "export_survey_csv": "survey_responses_export",
 }
@@ -370,6 +371,16 @@ def upload_survey_response():
 
     status, msg = ProjectService.upload_survey_response(project_name, received_data)
     return jsonify({"message": msg}), status
+
+@app.route('/record_viewer_visit', methods=['POST'])
+def record_viewer_visit():
+    project_name = (request.form.get("project_name") or "").strip()
+    if not project_name:
+        return jsonify({"message": "Missing project_name"}), 400
+    first_visit = (request.form.get("first_visit") or "").strip().lower() == "true"
+
+    status, counted = ProjectService.record_viewer_visit(project_name, first_visit, user_id=get_current_user_id())
+    return jsonify({"counted": counted}), status
 
 @app.route('/download_survey_responses', methods=['GET'])
 def download_survey_responses():

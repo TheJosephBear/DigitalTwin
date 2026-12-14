@@ -466,6 +466,34 @@ class ProjectService:
             return 500, str(e)
 
     @staticmethod
+    def record_viewer_visit(project_name, first_visit, user_id=None, repo=None):
+        """
+        Counts one opening of the project's viewer: visitCount always, uniqueVisitorCount when the
+        client says it is its first visit. The owner's own visits are not counted.
+        Returns (status, counted).
+        """
+        r = repo or ProjectService.repo
+        if not r:
+            return 500, False
+        try:
+            if not ProjectService.project_exists(project_name, repo=r):
+                return 404, False
+            if ProjectService.is_project_owner(project_name, user_id, repo=r):
+                return 200, False
+
+            inc = {"visitCount": 1}
+            if first_visit:
+                inc["uniqueVisitorCount"] = 1
+            update_op = {"$inc": inc}
+            proj_res = r.update_record(ProjectService.PROJECT_COLLECTION, {"projectName": project_name}, update_op)
+            if proj_res.get("matched_count", 0) == 0:
+                r.update_record(ProjectService.PROJECT_COLLECTION, {"name": project_name}, update_op)
+            return 200, True
+        except Exception as e:
+            LoggerService.exception(f"Error recording viewer visit: {e}")
+            return 500, False
+
+    @staticmethod
     def download_survey_responses(project_name, user_id=None, repo=None):
         """Retrieves all survey responses for a project from MongoDB."""
         try:
@@ -825,6 +853,8 @@ class ProjectService:
                         "owner": owner,
                         "hasSurvey": False,
                         "respondentCount": 0,
+                        "visitCount": 0,
+                        "uniqueVisitorCount": 0,
                         "created_at": now,
                         "updated_at": now
                     }
@@ -838,8 +868,9 @@ class ProjectService:
                             project_doc["owner"] = existing["owner"]
                         if "hasSurvey" in existing:
                             project_doc["hasSurvey"] = existing["hasSurvey"]
-                        if "respondentCount" in existing:
-                            project_doc["respondentCount"] = existing["respondentCount"]
+                        for counter in ("respondentCount", "visitCount", "uniqueVisitorCount"):
+                            if counter in existing:
+                                project_doc[counter] = existing[counter]
                         ProjectService.repo.update_record(ProjectService.PROJECT_COLLECTION, {"_id": existing["_id"]}, project_doc)
                     else:
                         ProjectService.repo.create_record(ProjectService.PROJECT_COLLECTION, project_doc)
@@ -1080,6 +1111,8 @@ class ProjectService:
                     "owner": owner,
                     "hasSurvey": has_survey_copied,
                     "respondentCount": 0,
+                    "visitCount": 0,
+                    "uniqueVisitorCount": 0,
                     "created_at": now,
                     "updated_at": now
                 }
@@ -1113,7 +1146,9 @@ class ProjectService:
                             "projectImageID": doc.get("projectImageID", ""),
                             "owner": doc.get("owner", ""),
                             "hasSurvey": bool(doc.get("hasSurvey", False)),
-                            "respondentCount": int(doc.get("respondentCount", 0))
+                            "respondentCount": int(doc.get("respondentCount", 0)),
+                            "visitCount": int(doc.get("visitCount", 0)),
+                            "uniqueVisitorCount": int(doc.get("uniqueVisitorCount", 0))
                         })
                     return 200, projects
                 except Exception as mongo_err:
@@ -1140,7 +1175,9 @@ class ProjectService:
                                     "projectImageID": data.get("projectImageID", ""),
                                     "owner": data.get("owner", ""),
                                     "hasSurvey": bool(data.get("hasSurvey", False)),
-                                    "respondentCount": int(data.get("respondentCount", 0))
+                                    "respondentCount": int(data.get("respondentCount", 0)),
+                                    "visitCount": int(data.get("visitCount", 0)),
+                                    "uniqueVisitorCount": int(data.get("uniqueVisitorCount", 0))
                                 })
                         except:
                             continue

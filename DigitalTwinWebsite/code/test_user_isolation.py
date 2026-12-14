@@ -475,5 +475,51 @@ class UserIsolationTestCase(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
         print("Test 09 passed: Paths stay inside the projects folder.")
 
+    def test_10_viewer_visit_counts(self):
+        print("\n--- Running Test 10: Viewer visit counts ---")
+        self.assertEqual(self.client1.post('/createProject', data={'project_name': self.project_p1, 'project_id': 'id_p1'}).status_code, 201)
+
+        def counts(name=None):
+            projects = json.loads(self.client1.get('/getAllProjects').data)['projects']
+            p = next(p for p in projects if p['projectName'] == (name or self.project_p1))
+            return p['visitCount'], p['uniqueVisitorCount']
+
+        def visit(client, first):
+            return client.post('/record_viewer_visit', data={'project_name': self.project_p1, 'first_visit': 'true' if first else 'false'})
+
+        self.assertEqual(counts(), (0, 0))
+
+        # An anonymous first visit counts in both, refreshes only in visitCount
+        res = visit(self.unauth_client, True)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(json.loads(res.data)['counted'])
+        visit(self.unauth_client, False)
+        visit(self.unauth_client, False)
+        self.assertEqual(counts(), (3, 1))
+
+        # Another logged-in user counts too, the owner doesn't
+        visit(self.client2, True)
+        res = visit(self.client1, True)
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(json.loads(res.data)['counted'])
+        self.assertEqual(counts(), (4, 2))
+
+        # Saving the project keeps the counts
+        saved = json.dumps({"projectName": self.project_p1, "projectId": "id_p1"})
+        self.assertEqual(self.client1.post('/upload_editor_data', data={'project_name': self.project_p1, 'myData': saved}).status_code, 201)
+        self.assertEqual(counts(), (4, 2))
+
+        # A project that doesn't exist is not counted
+        res = self.unauth_client.post('/record_viewer_visit', data={'project_name': 'AutomatedTest_Missing', 'first_visit': 'true'})
+        self.assertEqual(res.status_code, 404)
+
+        # A duplicate starts from zero
+        self.assertEqual(self.client1.post('/duplicate_project', data={'project_name': self.project_p1}).status_code, 201)
+        projects = json.loads(self.client1.get('/getAllProjects').data)['projects']
+        dup = next(p for p in projects if p['projectName'].startswith(f"{self.project_p1} ("))
+        self.assertEqual((dup['visitCount'], dup['uniqueVisitorCount']), (0, 0))
+        self.client1.delete('/deleteProject', data={'project_name': dup['projectName']})
+        print("Test 10 passed: Viewer visits counted, owner excluded, kept on save, reset on duplicate.")
+
 if __name__ == '__main__':
     unittest.main()
